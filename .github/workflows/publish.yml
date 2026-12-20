@@ -1,0 +1,61 @@
+name: Publish to the Pebble appstore
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Release notes
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install the Pebble SDK
+        run: |
+          uv tool install --python 3.13 pebble-tool==5.5.0
+          pebble sdk install 4.44
+      - name: Build
+        run: pebble build
+      - name: Test
+        run: node --test test/*.test.js
+      - name: Read the version
+        id: version
+        run: echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pbw
+          path: build/pebble-dots.pbw
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pbw
+      - name: Upload the release
+        env:
+          APP_ID: ${{ vars.PEBBLE_APP_ID }}
+          VERSION: ${{ needs.build.outputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          TOKEN=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://appstore-api.repebble.com" | jq -r .value)
+          curl -sS --fail-with-body -H "Authorization: Bearer $TOKEN" \
+            --form-string "version=$VERSION" --form-string "releaseNotes=$NOTES" \
+            --form-string isPublished=true -F pbwFile=@pebble-dots.pbw \
+            "https://appstore-api.repebble.com/api/dashboard/apps/$APP_ID/releases"

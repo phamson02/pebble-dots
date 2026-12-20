@@ -1,0 +1,9 @@
+/build/
+/node_modules/
+.lock-waf*
+.env
+.env.*
+*.pbw
+*.log
+*session*.json
+config.js

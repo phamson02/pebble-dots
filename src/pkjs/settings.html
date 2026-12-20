@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Dots settings</title>
+<style>
+:root {color-scheme: light dark; font: 16px/1.45 system-ui,sans-serif}
+body {margin: 0 auto; max-width: 30rem; padding: 1.4rem}
+h1 {margin: 0; letter-spacing: -.04em; font-size: 1.65rem}
+#status {font-weight: 600; margin: .45rem 0 1.5rem}
+label {font-weight: 600}
+input,button {border: 1px solid #878787; width: 100%; box-sizing: border-box;
+ padding: .8rem; border-radius: .75rem; font: inherit; margin: .5rem 0}
+button {background: #adf655; color: #17220b; border-color: transparent; font-weight: 700}
+button:disabled {opacity: .55}
+#forget, #browser {background: transparent; color: inherit; border-color: #888}
+small {display: block; margin: .5rem 0 1rem}
+#result {margin: .5rem 0; font-weight: 600}
+code {overflow-wrap: anywhere; font-size: .92em}
+</style>
+</head>
+<body>
+<h1>ChatGPT Dot</h1>
+<p id="status" role="status">Checking connection…</p>
+<div id="setup" hidden>
+<label for="token">ChatGPT access token</label>
+<input type="password" id="token" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="16384" placeholder="Paste access token">
+<small>This token gives Dots access to your ChatGPT account. Pebble stores it on this phone. Disconnect to remove it. Only use a build you trust.</small>
+<button id="save">Connect to Dot</button>
+<details><summary>Where do I find it?</summary>
+<p>In a phone browser signed in to ChatGPT, visit <code>https://chatgpt.com/api/auth/session</code>. Copy only the <code>accessToken</code> value without quotes. Keep it private and clear your clipboard afterward.</p>
+<button id="browser" hidden>Open ChatGPT in browser</button>
+</details>
+</div>
+<p id="result" role="alert"></p>
+<button id="forget" hidden>Disconnect</button>
+<script>
+(function () {
+  function el(id) { return document.getElementById(id); }
+  function render(state) {
+    if (!state || state.error) {
+      el('result').textContent = state && state.error || 'Reopen Dots on your watch and try again.';
+      return;
+    }
+    el('status').textContent = state.expires ?
+      'Token saved · expires ' + new Date(state.expires).toLocaleString() : 'Not connected';
+    el('setup').hidden = !!state.expires || !!state.reopen;
+    el('forget').hidden = !state.expires;
+    el('result').textContent = state.note || '';
+  }
+  function request(data) {
+    el('save').disabled = el('forget').disabled = true;
+    if (!window.Pebble || !Pebble.sendMessage) {
+      el('status').textContent = 'Open Settings in the latest Pebble app with Dots running.';
+      return;
+    }
+    Pebble.sendMessage('pkjs', data).then(render, function() {
+      render(null);
+    }).then(function() { el('save').disabled = el('forget').disabled = false; });
+  }
+  el('save').onclick = function() {
+    const token = el('token').value.trim();
+    el('token').value = '';
+    if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
+      el('result').textContent = 'Paste only the accessToken value.';
+      return;
+    }
+    el('result').textContent = 'Checking your Dot…';
+    request({type:'connect', token:token});
+  };
+  el('forget').onclick = function() { request({type:'disconnect'}); };
+  if (window.Pebble && Pebble.openUrl) {
+    el('browser').hidden = false;
+    el('browser').onclick = function() {
+      Pebble.openUrl('https://chatgpt.com/api/auth/session').catch(function() {
+        el('result').textContent = 'Open the address above in your phone browser.';
+      });
+    };
+  }
+  let started = false;
+  function start() {
+    if (started) return;
+    started = true;
+    request({type:'status'});
+  }
+  if (window.Pebble && Pebble.addEventListener) {
+    Pebble.addEventListener('ready', function(e) { if (e.target === 'pkjs') start(); });
+  }
+  setTimeout(start, 1500);
+})();
+</script>
+</body>
+</html>
