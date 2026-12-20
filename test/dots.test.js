@@ -7,21 +7,24 @@ test('bundle has only the ChatGPT domain and no desktop connection', () => {
   assert.equal(info.displayName, 'Dots');
   assert.equal(info.shortName, 'Dots');
   assert.equal(info.longName, 'Dots');
-  assert.deepEqual(info.usesPermissions, [{name: 'Internet', parameters: {domains: ['chatgpt.com']}}]);
+  assert.deepEqual(info.usesPermissions, [
+    {name: 'Internet', parameters: {domains: ['chatgpt.com']}}, 'WatchMicrophone'
+  ]);
   assert.ok(info.capabilities.includes('configurable'));
   assert.equal(info.manifestVersion, 2);
   const sourceMap = entry('pebble-js-app.js.map');
   assert.equal(JSON.parse(sourceMap).sourcesContent, undefined);
   const bundle = entry('pebble-js-app.js') + sourceMap;
-  assert.doesNotMatch(bundle, /config\.secret|\/talk\b|\/pkjs\/config\.js|:8737|sessionToken|\/(home|Users)\//);
+  assert.doesNotMatch(bundle, /config\.secret|\/talk\b|\/pkjs\/config\.js|:8737|\/(home|Users)\//);
 });
 
-test('settings verifies Dot, saves only the token, restores history, then forgets it', async () => {
+test('settings connects with an access token alone, restores history, then forgets it', async () => {
   const c = boot();
   const token = fixtureToken();
   const {els, html} = c.page();
   await tick();
   assert.match(html, /type="password"/);
+  assert.match(html, /Checking your Dot…/);
   assert.equal(c.packets.at(-1).MORE, -2);
   assert.equal(c.calls.length, 0);
   assert.equal(els.setup.hidden, false);
@@ -32,7 +35,8 @@ test('settings verifies Dot, saves only the token, restores history, then forget
   assert.equal(els.setup.hidden, true);
   assert.equal(els.forget.hidden, false);
   assert.match(els.result.textContent, /verified/);
-  assert.deepEqual([...c.storage.values()], [token]);
+  assert.deepEqual([...c.storage.keys()].sort(), ['dots.recent', 'dots.room', 'pico.accessToken']);
+  assert.equal(c.storage.get('pico.accessToken'), token);
   assert.ok(c.calls.every(x => x.headers.Authorization === 'Bearer ' + token &&
     x.headers['ChatGPT-Account-Id'] === 'fixture' && x.method === 'GET'));
   assert.deepEqual(c.packets.filter(p => p.TEXT).map(p => p.TEXT), ['Hello', 'Hi']);
@@ -56,9 +60,9 @@ test('settings verifies Dot, saves only the token, restores history, then forget
 
 test('refuses expired tokens and unverified rooms without sending a question', async () => {
   const c = boot(new Map(), req => req.path === '/messaging/rooms/r' ? {id: 'other'} : null);
-  assert.match((await c.config({type:'connect', token: fixtureToken(-10)})).error, /expired/);
+  assert.match((await c.config({type:'connect', access: fixtureToken(-10)})).error, /expired/);
   assert.equal(c.calls.length, 0);
-  assert.match((await c.config({type:'connect', token: fixtureToken()})).error, /room/);
+  assert.match((await c.config({type:'connect', access: fixtureToken()})).error, /room/);
   c.ask(1);
   await tick();
   assert.equal(c.storage.size, 0);
@@ -66,7 +70,7 @@ test('refuses expired tokens and unverified rooms without sending a question', a
   assert.match(c.packets.at(-1).ERROR, /settings/);
 });
 
-test('follow-ups update one answer, keep one line break and never resend the question', async () => {
+test('each follow-up is its own message and never resends the question', async () => {
   const c = boot(signedIn());
   await tick();
   c.ask(1);
@@ -74,42 +78,31 @@ test('follow-ups update one answer, keep one line break and never resend the que
   const post = c.calls.find(x => x.method === 'POST');
   assert.equal(post.body.content.text, 'Question');
   assert.equal(post.body.request_id, post.body.idempotency_token);
-  assert.equal(c.packets.at(-1).STATUS, 2);
+  assert.equal(c.packets.at(-1).STATUS, 4); // Sent, polling for a reply.
   c.replies.push(item(4, '**First**'));
   await c.poll();
   assert.equal(c.packets.at(-1).TEXT, 'First');
   c.replies.unshift(item(5, 'Second'));
   await c.poll();
-  assert.equal(c.packets.at(-1).TEXT, 'First\nSecond');
+  assert.equal(c.packets.at(-1).TEXT, 'Second');
   c.ask(1);
   assert.equal(c.calls.filter(x => x.method === 'POST').length, 1);
-  assert.equal(c.packets.at(-1).TEXT, 'First\nSecond');
+  assert.equal(c.packets.at(-1).TEXT, 'Second');
   assert.equal(c.packets.at(-1).TURN, 1);
 });
 
-test('an uncertain POST retries with the same ID, a failed read resumes from the sent ID', async () => {
+test('an uncertain POST retries with the same ID, a failed read never posts again', async () => {
   let posts = 0;
   const c = boot(signedIn(), req => {
     if (req.method === 'POST' && ++posts === 1) req.status = 503;
-    if (req.path.includes('after=q')) req.status = 429;
+    if (req.path.includes('after=')) req.status = 429;
   });
   await tick();
   for (let i = 0; i < 3; i++) { c.ask(1); await tick(); }
   const ids = c.calls.filter(x => x.method === 'POST').map(x => x.body.request_id);
   assert.equal(ids.length, 2);
   assert.equal(ids[0], ids[1]);
-  assert.equal(c.calls.filter(x => x.path.includes('after=q')).length, 2);
-});
-
-test('history loads six turns then requests the next page before the oldest ID', async () => {
-  const c = boot(signedIn());
-  for (let i = 3; i < 9; i++) c.history.unshift(item(i, 'turn ' + i, !!(i % 2)));
-  await tick();
-  assert.equal(c.packets.filter(p => p.TEXT).length, 6);
-  assert.equal(c.packets.at(-1).MORE, 1);
-  c.older();
-  await tick();
-  assert.match(c.calls.at(-1).path, /before=3$/);
+  assert.deepEqual(c.packets.filter(p => p.ERROR).map(p => /rate limit/.test(p.ERROR)), [false, true, true]);
 });
 
 test('a rejected saved token is removed, and reopening allows reconnecting', async () => {
@@ -119,7 +112,7 @@ test('a rejected saved token is removed, and reopening allows reconnecting', asy
   assert.equal(storage.size, 0);
   assert.equal(c.packets.at(-1).MORE, -2);
   const reopened = boot(storage);
-  const result = await reopened.config({type: 'connect', token: fixtureToken()});
+  const result = await reopened.config({type: 'connect', access: fixtureToken()});
   assert.ok(result.expires > Date.now());
   await tick();
   assert.equal(reopened.packets[0].MORE, -2);
@@ -128,7 +121,7 @@ test('a rejected saved token is removed, and reopening allows reconnecting', asy
 
 test('disconnect while checking a token cannot restore it after cancellation', async () => {
   const c = boot();
-  const pending = c.config({type: 'connect', token: fixtureToken()});
+  const pending = c.config({type: 'connect', access: fixtureToken(), session: 'session-1'});
   await c.config({type: 'disconnect'});
   await pending;
   await tick();
@@ -168,13 +161,20 @@ test('duplicate watch delivery submits once, a new turn gets a fresh ID', async 
   assert.notEqual(posts[0].body.request_id, posts[1].body.request_id);
 });
 
-test('a late history response cannot insert the current question twice', async () => {
-  const c = boot(signedIn());
-  c.history.unshift(item(3, 'Question', true));
+test('a late history receipt never echoes the local question or hides older messages', async () => {
+  const c = boot(signedIn(), req => { req.stalled = req.path.endsWith('limit=8'); });
+  await tick();
   c.ask(1);
   await tick();
-  assert.equal(c.packets.some(packet => packet.TEXT), false);
+  const post = c.calls.find(req => req.method === 'POST');
+  const receipt = {...item(3, 'Question', true), id: 'q', request_id: post.body.request_id};
+  const opening = c.calls.find(req => req.stalled);
+  opening.responseText = JSON.stringify({items: [receipt, ...c.history]});
+  opening.onload();
+  await tick();
+  assert.deepEqual(c.packets.filter(p => p.TEXT).map(p => p.TEXT), ['Hello', 'Hi']);
+  assert.deepEqual(JSON.parse(c.storage.get('dots.recent')).turns.map(m => m.id), ['q', '2', '1']);
   c.older();
   await tick();
-  assert.match(c.calls.at(-1).path, /before=q$/);
+  assert.match(c.calls.at(-1).path, /before=1$/);
 });

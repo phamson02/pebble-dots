@@ -16,6 +16,7 @@ input,button {border: 1px solid #878787; width: 100%; box-sizing: border-box;
 button {background: #adf655; color: #17220b; border-color: transparent; font-weight: 700}
 button:disabled {opacity: .55}
 #forget, #browser {background: transparent; color: inherit; border-color: #888}
+ol {padding-left: 1.3rem}
 small {display: block; margin: .5rem 0 1rem}
 #result {margin: .5rem 0; font-weight: 600}
 code {overflow-wrap: anywhere; font-size: .92em}
@@ -24,15 +25,19 @@ code {overflow-wrap: anywhere; font-size: .92em}
 <body>
 <h1>ChatGPT Dot</h1>
 <p id="status" role="status">Checking connection…</p>
+<small>Allow the watch microphone in Pebble. Dots listens on launch. Press Select or tap the Listening bar to send audio to ChatGPT and the transcript to your Dot. Back cancels the recording.</small>
+<small>Dots saves the last four messages on this phone. Disconnect removes them and your sign-in.</small>
 <div id="setup" hidden>
-<label for="token">ChatGPT access token</label>
-<input type="password" id="token" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="16384" placeholder="Paste access token">
-<small>This token gives Dots access to your ChatGPT account. Pebble stores it on this phone. Disconnect to remove it. Only use a build you trust.</small>
-<button id="save">Connect to Dot</button>
-<details><summary>Where do I find it?</summary>
-<p>In a phone browser signed in to ChatGPT, visit <code>https://chatgpt.com/api/auth/session</code>. Copy only the <code>accessToken</code> value without quotes. Keep it private and clear your clipboard afterward.</p>
+<ol>
+<li>In a browser signed in to ChatGPT, open <code>https://chatgpt.com/api/auth/session</code>.</li>
+<li>Select and copy everything on that page.</li>
+<li>Paste it below, then clear your clipboard.</li>
+</ol>
 <button id="browser" hidden>Open ChatGPT in browser</button>
-</details>
+<label for="token">Copied page</label>
+<input type="password" id="token" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="65536" placeholder="Paste everything here">
+<small>It contains the keys to your whole ChatGPT account, so never share it. Dots keeps them on this phone to stay signed in, and sends them only to ChatGPT. Disconnect removes them.</small>
+<button id="save">Connect to Dot</button>
 </div>
 <p id="result" role="alert"></p>
 <button id="forget" hidden>Disconnect</button>
@@ -44,10 +49,10 @@ code {overflow-wrap: anywhere; font-size: .92em}
       el('result').textContent = state && state.error || 'Reopen Dots on your watch and try again.';
       return;
     }
-    el('status').textContent = state.expires ?
-      'Token saved · expires ' + new Date(state.expires).toLocaleString() : 'Not connected';
-    el('setup').hidden = !!state.expires || !!state.reopen;
-    el('forget').hidden = !state.expires;
+    el('status').textContent = !state.connected ? 'Not connected' : state.expires ?
+      'Connected until ' + new Date(state.expires).toLocaleString() : 'Connected and stays signed in';
+    el('setup').hidden = !!state.connected || !!state.reopen;
+    el('forget').hidden = !state.connected;
     el('result').textContent = state.note || '';
   }
   function request(data) {
@@ -61,14 +66,16 @@ code {overflow-wrap: anywhere; font-size: .92em}
     }).then(function() { el('save').disabled = el('forget').disabled = false; });
   }
   el('save').onclick = function() {
-    const token = el('token').value.trim();
+    const text = el('token').value.trim();
+    let page;
     el('token').value = '';
-    if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
-      el('result').textContent = 'Paste only the accessToken value.';
+    try { page = JSON.parse(text); } catch (_) { page = {accessToken: text}; }
+    if (!page || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(page.accessToken)) {
+      el('result').textContent = 'Sign in to ChatGPT in the browser, then copy the whole page again.';
       return;
     }
     el('result').textContent = 'Checking your Dot…';
-    request({type:'connect', token:token});
+    request({type:'connect', access:page.accessToken, session:page.sessionToken});
   };
   el('forget').onclick = function() { request({type:'disconnect'}); };
   if (window.Pebble && Pebble.openUrl) {

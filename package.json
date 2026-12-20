@@ -1,7 +1,7 @@
 {
   "name": "dots",
   "author": "phamson02",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "license": "AGPL-3.0-only",
   "keywords": ["pebble-app"],
   "private": true,
@@ -18,11 +18,13 @@
     "watchapp": {"watchface": false},
     "capabilities": ["configurable"],
     "usesPermissions": [
-      {"name": "Internet", "parameters": {"domains": ["chatgpt.com"]}}
+      {"name": "Internet", "parameters": {"domains": ["chatgpt.com"]}},
+      "WatchMicrophone"
     ],
     "messageKeys": [
       "QUESTION", "OLDER", "MORE", "STATUS", "ERROR",
-      "KIND", "TEXT", "INDEX", "LAST", "TURN", "TRANSFER", "DOT_NAME"
+      "KIND", "TEXT", "INDEX", "LAST", "TURN", "NUMBER", "SPEAK", "SOUND", "TRANSFER", "DOT_NAME",
+      "DICTATE", "READY", "EMOJI", "CLEAR", "AFTER", "REMOVE", "TIME"
     ],
     "resources": {
       "media": [

@@ -1,104 +1,215 @@
-const dot = require('./dot');
-const subscribe = require('./live');
+const dot = require('./chatgpt/session');
+const {sameContent} = require('./chatgpt/messages');
+const subscribe = require('./chatgpt/live');
 
-const IDLE_TIMEOUT = 5 * 60 * 1000;
-const TYPING_TIMEOUT = 10000;
-const SAFETY_POLL = 15000;
+const QUIET = 5 * 60 * 1000;
+// ChatGPT repeats the signal every one to three seconds, and doesn't say when it ends.
+const TYPING_TIMEOUT = 5000;
+const REPLY_SILENCE = 10000;
 
-function pollDelay(elapsed) {
-  if (elapsed < 30000) return 2000;
-  if (elapsed < 90000) return 5000;
-  return SAFETY_POLL;
+function pollDelay(elapsed, slow) {
+  if (elapsed > QUIET) return 60000;
+  if (slow || elapsed > 90000) return 15000;
+  return elapsed < 30000 ? 2000 : 5000;
 }
 
-module.exports = function follow(api, room, after, emit, fail) {
-  let lastText = '';
-  let lastUpdate = Date.now();
+// Reports new messages from both sides for as long as Dots is open.
+module.exports = function follow(api, room, handlers) {
+  let part = null;
+  let latest = null;
   let failures = 0;
   let stopped = false;
   let connected = false;
-  let typing = false;
-  let reading = false;
-  let queued = null;
-  let pollTimer, idleTimer, typingTimer;
+  let heartbeat = null;
+  let pollTimer, quietTimer, typingTimer, signalTimer;
 
-  const unsubscribe = subscribe(api, room, {
+  const stream = subscribe(api, room, {
     connected(ready) {
+      if (connected === ready) return;
       connected = ready;
-      if (!ready) showTyping(false);
+      console.log(ready ? 'Dots live updates connected' : 'Dots using polling');
+      const wasTyping = !!heartbeat;
+      if (!ready) {
+        clearTyping();
+        clearTimeout(signalTimer);
+      } else if (part && part.waiting && part.checkOnConnect) {
+        part.checkOnConnect = false;
+        checkSocket();
+      }
+      if (part && (part.waiting || wasTyping)) reportStatus();
       read();
     },
-    typing: showTyping,
-    changed() { read(true); }
+    typing: onHeartbeat,
+    changed(reply) {
+      if (reply) {
+        clearTimeout(signalTimer);
+        if (!part) return clearTyping();
+        part.replyPending = true;
+        if (heartbeat) heartbeat.followup = false;
+      }
+      read(true);
+    }
   });
+
+  // PebbleKit JS cannot ping. Expect Dot activity once per send, never on an idle chat.
+  function checkSocket() {
+    clearTimeout(signalTimer);
+    signalTimer = setTimeout(stream.reconnect, REPLY_SILENCE);
+  }
+
+  function reset() {
+    clearTimeout(signalTimer);
+    part = null;
+    clearTyping();
+    clearTimeout(pollTimer);
+    clearTimeout(quietTimer);
+  }
 
   function stop() {
     stopped = true;
-    clearTimeout(pollTimer);
-    clearTimeout(idleTimer);
-    clearTimeout(typingTimer);
-    unsubscribe();
+    reset();
+    stream.stop();
   }
 
-  function resetDeadline() {
-    clearTimeout(idleTimer);
-    lastUpdate = Date.now();
-    idleTimer = setTimeout(() => {
-      stop();
-      if (!lastText) fail('No answer yet');
-    }, IDLE_TIMEOUT);
+  function start(after, waiting = false) {
+    // The first heartbeat can arrive before the opening history or send completes.
+    if (part) reset();
+    failures = 0;
+    latest = after;
+    part = {after, waiting, last: {}, updated: 0, reading: false, queued: null, replyPending: false};
+    if (!waiting && heartbeat) reportStatus();
+    read();
   }
 
-  function showTyping(active) {
-    if (stopped || lastText) return;
+  // Keep reading from the previous cursor so an overlapping reply is not skipped.
+  function expect(after) {
+    if (!part) {
+      start(after, true);
+    } else {
+      part.waiting = true;
+      read();
+    }
+    failures = 0;
+    part.checkOnConnect = !connected;
+    if (connected) checkSocket();
+    reportStatus();
+    touch();
+  }
+
+  function touch() {
+    part.updated = Date.now();
+    clearTimeout(quietTimer);
+    quietTimer = setTimeout(quiet, QUIET);
+  }
+
+  function quiet() {
+    if (part.waiting) return giveUp('No answer yet');
+    if (heartbeat) {
+      clearTyping();
+      reportStatus();
+    }
+    start(latest);
+  }
+
+  // A late answer can still arrive after this.
+  function giveUp(error) {
+    clearTimeout(signalTimer);
+    clearTyping();
+    part.waiting = false;
+    part.updated = 0;
+    handlers.fail(error);
+  }
+
+  function clearTyping() {
     clearTimeout(typingTimer);
-    if (active) typingTimer = setTimeout(() => showTyping(false), TYPING_TIMEOUT);
-    if (typing === active) return;
-    typing = active;
-    emit({typing});
+    heartbeat = null;
+  }
+
+  function reportStatus() {
+    handlers.status({
+      typing: !!heartbeat, emoji: heartbeat && heartbeat.emoji, connected, followup: !part.waiting
+    });
+  }
+
+  function onHeartbeat(emoji) {
+    if (emoji === undefined && heartbeat) emoji = heartbeat.emoji;
+    const changed = !heartbeat || heartbeat.emoji !== emoji;
+    heartbeat = {emoji, followup: !!part && part.replyPending};
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => {
+      clearTyping();
+      if (part) {
+        reportStatus();
+        read();
+      }
+    }, TYPING_TIMEOUT);
+    if (part && part.waiting) checkSocket();
+    if (part && changed) reportStatus();
+  }
+
+  // Only the last turn can still change, so later reads start there.
+  // A follow-up can begin while the message before it is still being read.
+  function show(turns) {
+    let updated = false;
+    turns.forEach(turn => {
+      const first = turn.id !== part.last.id;
+      if (!first && sameContent(turn, part.last)) return;
+      updated = true;
+      part.last = turn;
+      if (!turn.mine) {
+        if (first) part.waiting = false;
+        if (heartbeat && !heartbeat.followup && first) clearTyping();
+      }
+      handlers.message(turn, first);
+    });
+    if (turns.length > 1) part.after = turns[turns.length - 2].id;
+    if (updated) {
+      if (heartbeat) heartbeat.followup = false;
+      touch();
+      if (heartbeat || part.waiting) reportStatus();
+    }
+    return updated;
   }
 
   function schedule(recheck) {
-    reading = false;
-    if (queued !== null) {
-      const notified = queued;
-      queued = null;
+    part.reading = false;
+    if (part.queued !== null) {
+      const notified = part.queued;
+      part.queued = null;
       return read(notified);
     }
-    let delay = connected && !failures ? SAFETY_POLL : pollDelay(Date.now() - lastUpdate);
     // An event can arrive just before the new text is readable.
-    if (recheck) delay = 500;
+    if (!recheck) part.replyPending = false;
+    // A subscription alone does not prove that the Dot's events are arriving.
+    const slow = connected && !failures && (!part.waiting || !!heartbeat);
+    const delay = recheck ? 500 : pollDelay(Date.now() - part.updated, slow);
     pollTimer = setTimeout(read, delay);
   }
 
   function read(notified = false) {
-    if (stopped) return;
+    if (stopped || !part) return;
     clearTimeout(pollTimer);
-    if (reading) {
-      queued = queued || notified;
+    if (part.reading) {
+      part.queued = part.queued || notified;
       return;
     }
-    reading = true;
-    api.answer(room, after).then(text => {
-      if (stopped) return;
+    const current = part;
+    current.reading = true;
+    api.since(room, current.after).then(news => {
+      if (current !== part) return;
       failures = 0;
-      const updated = text && text !== lastText;
-      if (updated) {
-        lastText = text;
-        clearTimeout(typingTimer);
-        resetDeadline();
-        emit({text});
-      }
+      latest = news.latest || latest;
+      handlers.received(news);
+      const updated = show(news.turns);
       schedule(notified && !updated);
     }).catch(error => {
-      if (stopped) return;
-      if (error === dot.OFFLINE && ++failures < 3) return schedule();
-      stop();
-      fail(error);
+      if (current !== part) return;
+      failures++;
+      const retry = error === dot.OFFLINE && failures < 3;
+      if (error === dot.SETUP || (current.waiting && !retry)) giveUp(error);
+      if (current === part) schedule();
     });
   }
 
-  resetDeadline();
-  read();
-  return stop;
+  return {start, expect, stop};
 };

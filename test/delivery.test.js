@@ -30,6 +30,22 @@ test('a lost chunk stops delivery and Select replays the complete reply locally'
   assert.ok(replay.every(p => p.TURN === 1 && p.TRANSFER === replay[0].TRANSFER));
 });
 
+test('a part that fails is sent again by itself, before the parts after it', async () => {
+  const c = boot(signedIn());
+  await tick();
+  c.ask(1);
+  await tick();
+  c.replies.push(item(4, 'x'.repeat(500)), item(5, 'Second part'));
+  c.dropWhen(p => p.INDEX === 1);
+  await c.poll();
+  await exhaustRetries(c);
+  assert.match(c.packets.at(-1).ERROR, /interrupted/);
+  c.dropWhen(() => false);
+  await c.poll(5000);
+  const complete = c.packets.filter(p => p.KIND > 1 && p.LAST).map(p => [p.NUMBER, p.TEXT]);
+  assert.deepEqual(complete, [[3, 'x'.repeat(100)], [4, 'Second part']]);
+});
+
 test('history resumes at the failed transfer and only then advances the cursor', async () => {
   const c = boot(signedIn());
   c.history.unshift(item(3, 'newest', true));
@@ -42,7 +58,7 @@ test('history resumes at the failed transfer and only then advances the cursor',
   c.dropWhen(() => false);
   c.older();
   await tick();
-  assert.equal(c.calls.length, requests);
+  assert.deepEqual(c.calls.slice(requests).map(x => x.path), ['/messaging/rooms/r/messages?limit=32&after=3']);
   assert.deepEqual(c.packets.filter(p => p.LAST).map(p => p.TEXT), ['newest', 'x'.repeat(100), 'Hi']);
   c.older();
   await tick();
@@ -61,4 +77,60 @@ test('packet boundaries preserve complete code points within the watch inbox bud
   const chunks = c.packets.filter(p => p.TURN === 1 && p.TEXT);
   assert.equal(chunks.map(p => p.TEXT).join(''), text);
   assert.ok(chunks.every(p => p.TEXT.isWellFormed() && Buffer.byteLength(p.TEXT) <= 1200));
+});
+
+test('a lost send acknowledgement recovers the accepted message and its reply without reposting', async () => {
+  const c = boot(signedIn(), req => {
+    if (req.method !== 'POST') return;
+    req.stalled = true;
+    const accepted = {...item(3, 'Question', true), request_id: req.body.request_id};
+    c.history.unshift(accepted);
+    c.replies.push(accepted, item(4, 'Already answered'));
+  });
+  await tick();
+  c.ask(1);
+  await tick();
+  await c.poll(8500);
+  assert.equal(c.calls.filter(x => x.method === 'POST').length, 1);
+  assert.equal(c.packets.some(p => p.ERROR), false);
+  assert.equal(c.packets.at(-1).TEXT, 'Already answered');
+  assert.equal(c.packets.at(-1).TURN, 1);
+  assert.equal(c.packets.filter(p => p.TEXT === 'Question').length, 0);
+});
+
+test('a timeout with no matching receipt retries the same text once without another transcription', async () => {
+  const c = boot(signedIn(), req => {
+    if (req.path === '/messaging/rooms/r/messages') req.stalled = true;
+  });
+  await tick();
+  c.startAudio();
+  c.audio(new Int16Array(1600).fill(500));
+  c.submit(1);
+  await tick();
+  c.history.unshift({...item(3, 'Test question', true), request_id: 'different-id'});
+  await c.poll(8500);
+  await c.poll(8500);
+  const posts = c.calls.filter(x => x.method === 'POST');
+  assert.deepEqual(posts.map(x => x.path), ['/transcribe', '/messaging/rooms/r/messages',
+    '/messaging/rooms/r/messages']);
+  assert.deepEqual(posts[1].body, posts[2].body);
+  assert.ok(posts[1].body.request_id);
+  assert.equal(posts[1].body.idempotency_token, posts[2].body.request_id);
+  assert.match(c.packets.at(-1).ERROR, /confirm delivery/);
+});
+
+test('a failed receipt lookup never triggers a blind resend', async () => {
+  let checking = false;
+  const c = boot(signedIn(), req => {
+    if (req.method === 'POST') {
+      req.stalled = true;
+      checking = true;
+    } else if (checking) req.status = 503;
+  });
+  await tick();
+  c.ask(1);
+  await tick();
+  await c.poll(8500);
+  assert.equal(c.calls.filter(x => x.method === 'POST').length, 1);
+  assert.match(c.packets.at(-1).ERROR, /connection/);
 });

@@ -46,7 +46,7 @@ def build(ctx):
     html = ctx.path.find_resource('src/pkjs/settings.html')
     settings = ctx.bldnode.make_node('js/dots-settings.js')
     settings.parent.mkdir()
-    settings.write('module.exports = ' + json.dumps(html.read()) + ';')
-    ctx.pbl_bundle(binaries=binaries, js=ctx.path.ant_glob('src/pkjs/*.js') + [settings],
+    settings.write('module.exports = ' + json.dumps(html.read(encoding='utf-8')) + ';')
+    ctx.pbl_bundle(binaries=binaries, js=ctx.path.ant_glob('src/pkjs/**/*.js') + [settings],
                    js_entry_file='src/pkjs/index.js')
     ctx.add_post_fun(strip_embedded_sources)

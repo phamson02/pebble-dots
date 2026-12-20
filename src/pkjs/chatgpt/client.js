@@ -1,0 +1,142 @@
+const session = require('./session');
+const messages = require('./messages');
+const {OFFLINE, SEND_TIMEOUT} = session;
+
+const UNCONFIRMED = 'Could not confirm delivery';
+const MESSAGE_LIMIT = 32;
+const OPENING_SIZE = 4;
+const PAGE_SIZE = 10;
+// A few messages have nothing to show. ChatGPT is slow to return links, so this asks for few.
+const SPARE = 4;
+
+function checkRoom(room, profile) {
+  if (room.id !== profile.messaging_room_id || room.aeon_id !== profile.id ||
+      room.type !== 'DM' || room.app_source !== 'chatgpt:messaging' || !Array.isArray(room.members)) {
+    throw 'Could not verify the Dot room';
+  }
+  const member = room.members.find(person => person.aeon_id === profile.id && person.account_user_id);
+  if (!member) throw 'Could not verify the Dot member';
+  const name = profile.display_name || member.name;
+  return {
+    id: room.id,
+    member: member.account_user_id,
+    name: typeof name === 'string' ? name.trim() : ''
+  };
+}
+
+function verifyDot(request) {
+  return request('/tbo/primary').then(result => {
+    const selected = result.selection;
+    if (!selected || !selected.available || !selected.aeon_id ||
+        !selected.thread_id || !selected.messaging_room_id) {
+      throw 'Choose a primary Dot in ChatGPT';
+    }
+    return request('/tbo/by-thread/' + encodeURIComponent(selected.thread_id)).then(profile => {
+      if (profile.status !== 'active' || profile.id !== selected.aeon_id ||
+          profile.messaging_room_id !== selected.messaging_room_id ||
+          (profile.active_root_thread_id && profile.active_root_thread_id !== selected.thread_id)) {
+        throw 'Could not verify the Dot profile';
+      }
+      return profile;
+    });
+  }).then(profile => {
+    return request(roomPath(profile.messaging_room_id)).then(room => checkRoom(room, profile));
+  });
+}
+
+function roomPath(id) {
+  return '/messaging/rooms/' + encodeURIComponent(id);
+}
+
+function client(tokens, onRenew) {
+  const connection = session.open(tokens, onRenew);
+  const {request} = connection;
+  const sent = new Set();
+  let verified = null;
+
+  function verify() {
+    if (!verified) {
+      verified = verifyDot(request).catch(error => {
+        verified = null;
+        throw error;
+      });
+    }
+    return verified;
+  }
+
+  function read(room, direction, cursor, limit = MESSAGE_LIMIT) {
+    let path = roomPath(room.id) + '/messages?limit=' + limit;
+    if (cursor) path += '&' + direction + '=' + encodeURIComponent(cursor);
+    return request(path).then(page => {
+      if (!Array.isArray(page.items)) throw 'Unexpected history format';
+      return page.items;
+    });
+  }
+
+  function ask(room, question) {
+    sent.add(question.id);
+    const body = {
+      content: {text: question.text},
+      request_id: question.id,
+      idempotency_token: question.id
+    };
+    if (question.picked) {
+      body.reply_to = {message_id: question.picked.message};
+      body.message_metadata = {option_picker: {selection: question.picked.selection}};
+    }
+    const matches = item => item.id && item.request_id === question.id && !item.deleted_at;
+
+    function post(retry) {
+      return request(roomPath(room.id) + '/messages', body).then(message => {
+        if (!matches(message)) throw UNCONFIRMED;
+        return message.id;
+      }).catch(error => {
+        if (connection.closed || (error !== SEND_TIMEOUT && error !== OFFLINE && error !== UNCONFIRMED)) {
+          throw error;
+        }
+        // ChatGPT may have saved the message before the connection dropped.
+        return read(room).then(items => {
+          const accepted = items.find(matches);
+          if (accepted) return accepted.id;
+          if (retry && error === SEND_TIMEOUT) return post(false);
+          throw error === SEND_TIMEOUT ? UNCONFIRMED : error;
+        });
+      });
+    }
+    return post(true);
+  }
+
+  return {
+    ask,
+    verify,
+    expired: connection.expired,
+    tokens: connection.tokens,
+    expires: connection.expires,
+    checkSession: connection.checkSession,
+    close: connection.close,
+    socketUrl() {
+      return request('/celsius/ws/user').then(endpoint => endpoint.websocket_url);
+    },
+    history(room, before) {
+      const size = before ? PAGE_SIZE : OPENING_SIZE;
+      const limit = size + SPARE;
+      return read(room, 'before', before, limit)
+        .then(items => messages.history(items, room.member, size, limit, sent));
+    },
+    since(room, after) {
+      return read(room, 'after', after).then(items => messages.updates(items, room.member, sent));
+    },
+    speak(text, onPart) {
+      return request('/read-aloud/synthesize?format=opus', {message_parts: [text]}, onPart);
+    },
+    transcribe(audio) {
+      return request('/transcribe', audio).then(result => {
+        const text = typeof result.text === 'string' ? result.text.trim() : '';
+        if (!text || text.includes('\0')) throw 'No speech detected';
+        return text;
+      });
+    },
+  };
+}
+
+module.exports = {client, OPENING_SIZE};

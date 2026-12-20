@@ -1,11 +1,12 @@
+const {format, checkTranscript} = require('./format');
+
 const CHUNK_SIZE = 400;
 const MAX_REPLY = 3000;
-const MAX_HISTORY = 1500;
 const SEND_ATTEMPTS = 10;
 const RETRY_MS = 300;
 
-const Kind = {QUESTION: 0, REPLY: 1, ANSWER: 2};
-const Status = {SENT: 2, TYPING: 3};
+const Kind = {QUESTION: 0, REPLY: 1, NEW_REPLY: 2, NEW_QUESTION: 3};
+const Status = {IDLE: 0, SENT: 2, TYPING: 3, POLLING: 4, FOLLOWUP: 5};
 const History = {SETUP: -2, FAILED: -1, END: 0, MORE: 1};
 
 let transfer = 0;
@@ -35,25 +36,28 @@ function cut(text, length) {
   return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, '');
 }
 
-function packets(text, kind, limit, turn) {
-  if (text.length > limit) text = cut(text, limit) + '…\n\n(More in ChatGPT)';
+function packets(text, kind, extra) {
+  if (text.length > MAX_REPLY) text = cut(text, MAX_REPLY) + '…\n\n(More in ChatGPT)';
   const id = ++transfer;
   const result = [];
   while (text.length) {
     const chunk = cut(text, CHUNK_SIZE);
     text = text.slice(chunk.length);
-    const packet = {
+    result.push(Object.assign({
       TRANSFER: id, KIND: kind, INDEX: result.length,
       TEXT: chunk, LAST: text.length ? 0 : 1
-    };
-    if (kind === Kind.ANSWER) packet.TURN = turn;
-    result.push(packet);
+    }, extra));
   }
   return result;
 }
 
 module.exports = {
   History,
+  checkTranscript,
+  ready() { return enqueue([{READY: 1}]); },
+  remove(number) { return enqueue([{REMOVE: number}]); },
+  clear() { return enqueue([{CLEAR: 1}]); },
+  transcript(turn, text) { return enqueue([{TURN: turn, QUESTION: text}]); },
   name(text) {
     const name = text.replace(/[{}\x00-\x1f]/g, ' ').trim();
     return enqueue([{DOT_NAME: cut(name, 63)}]);
@@ -63,12 +67,29 @@ module.exports = {
     if (status === History.SETUP) packet.DOT_NAME = '';
     return enqueue([packet]);
   },
-  status(turn, typing) { return enqueue([{TURN: turn, STATUS: typing ? Status.TYPING : Status.SENT}]); },
-  error(turn, text) { return enqueue([{TURN: turn, ERROR: text}]); },
-  older(message, newest) {
-    const kind = message.mine ? Kind.QUESTION : Kind.REPLY;
-    return enqueue(packets(message.text, kind, newest ? MAX_REPLY : MAX_HISTORY));
+  status(turn, {typing, emoji, connected, followup}) {
+    let status = connected ? Status.SENT : Status.POLLING;
+    if (typing) status = Status.TYPING;
+    if (followup) status = typing ? Status.FOLLOWUP : Status.IDLE;
+    const packet = {TURN: turn, STATUS: status};
+    if (typing && emoji) packet.EMOJI = emoji;
+    return enqueue([packet]);
   },
-  answer(text, turn) { return packets(text, Kind.ANSWER, MAX_REPLY, turn); },
-  deliver: enqueue
+  error(turn, text) { return enqueue([{TURN: turn, ERROR: text}]); },
+  older(message, number, after) {
+    const kind = message.mine ? Kind.QUESTION : Kind.REPLY;
+    return enqueue(packets(format(message), kind, {
+      NUMBER: number, AFTER: after, TIME: message.time || 0
+    }));
+  },
+  latest(message, turn, number) {
+    const kind = message.mine ? Kind.NEW_QUESTION : Kind.NEW_REPLY;
+    const parts = packets(format(message), kind, {
+      TURN: turn, NUMBER: number, TIME: message.time || 0
+    });
+    return {number, send: () => enqueue(parts)};
+  },
+  sound(samples, index, last) {
+    return enqueue([{SOUND: samples, INDEX: index, LAST: last ? 1 : 0}]);
+  }
 };

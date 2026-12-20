@@ -1,0 +1,28 @@
+#pragma once
+
+#include "chat_types.h"
+
+#define QUESTION_SIZE 4096
+
+typedef struct {
+  void (*ready)(void);
+  void (*clear)(void);
+  void (*remove)(int32_t number);
+  void (*name)(const char* name);
+  void (*transcript)(const char* text);
+  void (*status)(State state, const char* emoji);
+  void (*error)(const char* error);
+  void (*history)(HistoryStatus status);
+  void (*older)(bool mine, const char* text, int32_t number, time_t sent, int32_t after);
+  bool (*latest)(bool mine, const char* text, int32_t number, time_t sent, bool current);
+  void (*sound)(const uint8_t* data, uint16_t length, bool first, bool last);
+  void (*send_failed)(void);
+  void (*history_failed)(void);
+  void (*packet_done)(bool sent);
+} PhoneHandlers;
+
+void phone_open(PhoneHandlers handlers);
+bool phone_ask(int32_t turn, const char* text, int32_t reply_to);
+void phone_speak(int32_t number);
+bool phone_sound(const uint8_t* data, uint16_t length, int32_t index);
+bool phone_older(void);

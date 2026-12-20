@@ -1,4 +1,7 @@
 const TOPIC = 'calpico-chatgpt-messaging';
+const INITIAL_RETRY = 2000;
+const MAX_RETRY = 30000;
+const STABLE_CONNECTION = 60000;
 const SUBSCRIBE = JSON.stringify([
   {id: 1, command: {type: 'connect', presence: {type: 'presence', state: 'background'}}},
   {id: 2, command: {type: 'subscribe', topic_id: TOPIC}}
@@ -7,8 +10,8 @@ const SUBSCRIBE = JSON.stringify([
 module.exports = function subscribe(api, room, handlers) {
   let socket, timer;
   let stopped = false;
-  let live = false;
-  let delay = 2000;
+  let subscribedAt = null;
+  let delay = INITIAL_RETRY;
 
   function close() {
     clearTimeout(timer);
@@ -21,43 +24,57 @@ module.exports = function subscribe(api, room, handlers) {
   function lost() {
     close();
     if (stopped) return;
-    if (live) {
-      live = false;
+    if (subscribedAt !== null) {
+      if (Date.now() - subscribedAt >= STABLE_CONNECTION) delay = INITIAL_RETRY;
+      subscribedAt = null;
       handlers.connected(false);
     }
     timer = setTimeout(connect, delay);
-    delay = Math.min(delay * 2, 30000);
+    delay = Math.min(delay * 2, MAX_RETRY);
   }
 
   function handle(frame) {
     if (!frame || !socket) return;
     if (frame.id === 2) {
-      if (!frame.reply || frame.reply.type !== 'subscribe' || frame.reply.topic !== TOPIC) {
+      const reply = frame.reply;
+      if (!reply || reply.type !== 'subscribe' ||
+          (reply.topic_id === undefined ? reply.topic : reply.topic_id) !== TOPIC) {
         return lost();
       }
       clearTimeout(timer);
-      live = true;
-      delay = 2000;
+      subscribedAt = Date.now();
       handlers.connected(true);
       return;
     }
-    if (!live || frame.type !== 'message' || frame.topic_id !== TOPIC) return;
+    if (subscribedAt === null || frame.type !== 'message' || frame.topic_id !== TOPIC) return;
     // The subscription receives events for the whole account.
     const signal = frame.payload;
     const payload = signal && signal.payload;
     if (!payload || (payload.room_id || (payload.room && payload.room.id)) !== room.id) return;
     if (signal.type === 'calpico-is-responding-heartbeat') {
-      if (payload.source && payload.source.account_user_id === room.member) handlers.typing(payload.typing !== false);
+      // While working on a follow-up, the Dot sends typing off with a progress emoji.
+      const fromDot = payload.source && payload.source.account_user_id === room.member;
+      const working = payload.progress && payload.progress.inline;
+      const emoji = payload.progress && (Array.from((working || {}).emoji || '')[0] || '');
+      if (fromDot && (payload.typing !== false || working)) {
+        handlers.typing(emoji);
+      }
     } else if (signal.type === 'calpico-message-add' || signal.type === 'calpico-message-update') {
       const sender = payload.message && payload.message.account_user_id;
-      if (!sender || sender === room.member) handlers.changed();
+      const reply = signal.type === 'calpico-message-add' && (!sender || sender === room.member);
+      handlers.changed(reply);
     }
   }
 
   function connect() {
     if (stopped || typeof WebSocket === 'undefined') return;
     api.socketUrl().then(url => {
-      if (stopped || typeof url !== 'string' || !/^wss:\/\/ws\.chatgpt\.com[/?]/.test(url)) return;
+      if (stopped) return;
+      if (!url) return lost();
+      if (typeof url !== 'string' || !/^wss:\/\/ws\.chatgpt\.com[/?]/.test(url)) {
+        delay = MAX_RETRY;
+        return lost();
+      }
       const ws = new WebSocket(url);
       socket = ws;
       ws.binaryType = 'arraybuffer';
@@ -80,8 +97,11 @@ module.exports = function subscribe(api, room, handlers) {
   }
 
   connect();
-  return () => {
-    stopped = true;
-    close();
+  return {
+    reconnect: lost,
+    stop() {
+      stopped = true;
+      close();
+    }
   };
 };

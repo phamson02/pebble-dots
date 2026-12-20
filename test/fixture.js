@@ -8,10 +8,12 @@ const pbw = join(__dirname, '../build', basename(dirname(__dirname)) + '.pbw');
 const entry = name => execFileSync('unzip', ['-p', pbw, name], {encoding: 'utf8'});
 const js = entry('pebble-js-app.js');
 const metadata = JSON.parse(entry('appinfo.json'));
+const adpcm = require('../src/pkjs/adpcm');
 
-function fixtureToken(seconds = 3600) {
-  const data = {exp: Math.floor(Date.now() / 1000) + seconds,
-    'https://api.openai.com/auth': {chatgpt_account_id: 'fixture'}};
+function fixtureToken(seconds = 3600, account = 'fixture') {
+  const now = Math.floor(Date.now() / 1000);
+  const data = {iat: now, exp: now + seconds,
+    'https://api.openai.com/auth': {chatgpt_account_id: account}};
   return 'fake.' + Buffer.from(JSON.stringify(data)).toString('base64url') + '.fake';
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -20,12 +22,18 @@ function item(id, text, mine = false) {
     created_at: new Date(id * 1000).toISOString(), content: {text}};
 }
 const topic = 'calpico-chatgpt-messaging';
-function signedIn() {
-  return new Map([['pico.accessToken', fixtureToken()]]);
+function signedIn(access = fixtureToken(), session) {
+  const storage = new Map([['pico.accessToken', access]]);
+  if (session) storage.set('dots.sessionToken', session);
+  return storage;
 }
 
 function boot(storage = new Map(), override = () => {}, live = false) {
-  const sockets = [];
+  const sockets = [], logs = [];
+  let now;
+  class Clock extends Date {
+    static now() { return now === undefined ? Date.now() : now; }
+  }
   class WebSocket {
     constructor(url) {
       this.url = url;
@@ -36,7 +44,8 @@ function boot(storage = new Map(), override = () => {}, live = false) {
     frames(data) { this.onmessage({data: JSON.stringify(data)}); }
     subscribe() {
       this.onopen();
-      this.frames([{id: 2, reply: {type: 'subscribe', topic}}]);
+      this.frames([{id: 1, reply: {type: 'connect', subscriptions: []}},
+        {id: 2, reply: {type: 'subscribe', topic_id: topic}}]);
     }
     event(type, payload = {}) {
       this.frames([{type: 'message', topic_id: topic, payload: {
@@ -53,6 +62,8 @@ function boot(storage = new Map(), override = () => {}, live = false) {
   const room = {id: 'r', type: 'DM', app_source: 'chatgpt:messaging', aeon_id: 'a',
     members: [{aeon_id: 'a', account_user_id: 'dot'}]};
   const response = ({path, body}) => {
+    if (path === '/transcribe') return {text: 'Test question'};
+    if (path.startsWith('/api/auth/session')) return {accessToken: fixtureToken(7200), sessionToken: 'session-2'};
     if (path === '/celsius/ws/user') return {websocket_url: 'wss://ws.chatgpt.com/?fixture=' + calls.length};
     if (path === '/tbo/primary') return {selection: {
       available: true, messaging_room_id: 'r', aeon_id: 'a', thread_id: 't'}};
@@ -60,33 +71,59 @@ function boot(storage = new Map(), override = () => {}, live = false) {
     if (path === '/messaging/rooms/r') return room;
     if (path === '/messaging/rooms/r/messages' && body)
       return {id: 'q', request_id: body.request_id};
-    if (path.startsWith('/messaging/rooms/r/messages?limit=32'))
-      return {items: path.includes('&after=') ? replies : history};
+    const query = path.match(/^\/messaging\/rooms\/r\/messages\?limit=(\d+)(?:&(before|after)=(.+))?$/);
+    if (query) {
+      const [, limit, direction, cursor] = query;
+      if (direction !== 'after') {
+        const newer = history.findIndex(old => old.id === cursor) + 1;
+        return {items: history.slice(newer, newer + Number(limit))};
+      }
+      const seen = replies.find(reply => reply.id === cursor);
+      return {items: replies.filter(reply => !seen || reply.created_at > seen.created_at)};
+    }
     throw Error('Unexpected request');
   };
   class XHR {
     headers = {};
     setRequestHeader(key, value) { this.headers[key] = value; }
     open(method, url) {
-      assert.ok(url.startsWith('https://chatgpt.com/backend-api/'));
-      this.path = url.slice('https://chatgpt.com/backend-api'.length);
+      assert.match(url, /^https:\/\/chatgpt\.com\/(backend-api\/|api\/auth\/session(\?|$))/);
+      this.path = url.slice('https://chatgpt.com'.length).replace(/^\/backend-api/, '');
       this.method = method;
     }
     abort() { this.cancelled = true; this.onabort(); }
     send(json) {
-      this.body = JSON.parse(json);
+      this.body = this.path === '/transcribe' ? Buffer.from(json) : JSON.parse(json);
       calls.push(this);
       queueMicrotask(() => {
         if (this.cancelled) return;
         this.status = 200;
         const result = override(this) || response(this);
+        if (this.stalled) return;
         this.responseText = JSON.stringify(result);
         this.onload();
       });
     }
   }
+  function fetch(url, {method, headers, body}) {
+    const queue = [];
+    let wake = () => {};
+    const read = () => queue.length ? Promise.resolve(queue.shift()) :
+      new Promise(resolve => { wake = resolve; }).then(read);
+    calls.push({path: url.replace('https://chatgpt.com/backend-api', ''), method, headers, body: JSON.parse(body),
+      receive(size, done) {
+        queue.push({value: new Uint8Array(size)});
+        if (done) queue.push({done});
+        wake();
+      }});
+    return Promise.resolve({status: 200, body: {getReader: () => ({read})}});
+  }
   vm.runInNewContext(js, {
-    XMLHttpRequest: XHR, atob, TextDecoder, WebSocket: live ? WebSocket : undefined,
+    OfflineAudioContext: class {
+      decodeAudioData(file) { return Promise.resolve({getChannelData: () => new Float32Array(file.byteLength).map((_, i) => i % 16 < 8 ? 0.2 : -0.2)}); }
+    },
+    console: {log: (...args) => logs.push(args.join(' '))},
+    Date: Clock, fetch, XMLHttpRequest: XHR, atob, TextDecoder, WebSocket: live ? WebSocket : undefined,
     localStorage: {
       getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
       removeItem: key => storage.delete(key)
@@ -104,14 +141,31 @@ function boot(storage = new Map(), override = () => {}, live = false) {
       }
     }
   });
+  let recorder;
   events.ready();
   function config(data) {
     return new Promise(resolve => events.configmessage({data, respond: resolve}));
   }
   return {
-    storage, packets, calls, replies, history, config, timers, sockets, attempts,
+    storage, packets, calls, replies, history, config, timers, sockets, attempts, logs,
+    setTime(ms) { now = ms; },
     dropWhen(predicate) { drop = predicate; },
-    ask(turn) { events.appmessage({payload: {QUESTION: 'Question', TURN: turn}}); },
+    ask(turn, text = 'Question', number = 0) {
+      events.appmessage({payload: {QUESTION: text, NUMBER: number, TURN: turn}});
+    },
+    startAudio() { recorder = Object.assign(adpcm(), {index: 0}); },
+    audio(samples) {
+      const bytes = [];
+      for (let i = 0; i < samples.length; i += 2) {
+        bytes.push(recorder.encode(samples[i]) << 4 | recorder.encode(samples[i + 1]));
+      }
+      const packet = {SOUND: bytes, INDEX: recorder.index++};
+      events.appmessage({payload: packet});
+      return packet;
+    },
+    receive(packet) { events.appmessage({payload: packet}); },
+    submit(turn) { events.appmessage({payload: {DICTATE: 1, TURN: turn}}); },
+    speak(on) { events.appmessage({payload: {SPEAK: on}}); },
     older() { events.appmessage({payload: {OLDER: 1}}); },
     async poll(delay = 2000) {
       const fn = [...timers.keys()].find(fn => timers.get(fn) === delay);
@@ -140,4 +194,15 @@ function boot(storage = new Map(), override = () => {}, live = false) {
   };
 }
 
-module.exports = {boot, fixtureToken, signedIn, tick, item, topic, metadata, entry};
+function unpack(bytes) {
+  let sample = 0;
+  let step = 16;
+  return bytes.flatMap(byte => [byte >> 4, byte & 15]).map(code => {
+    const change = step * (2 * (code & 7) + 1) >> 3;
+    sample += code & 8 ? -change : change;
+    step = Math.max(16, Math.min(24576, step * [57, 57, 57, 57, 77, 102, 128, 153][code & 7] >> 6));
+    return sample;
+  });
+}
+
+module.exports = {unpack, boot, fixtureToken, signedIn, tick, item, topic, metadata, entry};
