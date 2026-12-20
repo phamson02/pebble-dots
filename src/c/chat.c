@@ -71,6 +71,8 @@ bool chat_waiting(void) {
   return s_state == StateSending || s_state == StateSent || s_state == StateTyping;
 }
 
+bool chat_needs_setup(void) { return s_needs_setup; }
+
 static bool prv_receipt_shown(void) {
   return chat_waiting() && s_count && s_messages[s_count - 1].mine;
 }
@@ -207,8 +209,9 @@ static void prv_draw_empty(GContext* ctx, GSize view) {
 
   graphics_context_set_compositing_mode(ctx, GCompOpSet);
   graphics_draw_bitmap_in_rect(ctx, s_picture, box);
-  prv_draw_text(ctx, s_needs_setup ? "Open Settings in the Pebble app" : "Press Select to talk",
-                prv_font(false),
+  const char* hint =
+      s_needs_setup ? "To connect, open Dots settings in the Pebble app" : "Press Select to talk";
+  prv_draw_text(ctx, hint, prv_font(false),
                 GRect(MARGIN, view.h / 2 + 24, view.w - 2 * MARGIN, view.h / 2 - 24), GColorBlack,
                 GTextAlignmentCenter);
 }
@@ -268,6 +271,10 @@ static void prv_animate_typing(void* context) {
   s_frame_timer = app_timer_register(FRAME_MS, prv_animate_typing, NULL);
 }
 
+static void prv_update_button(void) {
+  layer_set_hidden(s_button_layer, chat_waiting() || s_needs_setup);
+}
+
 static void prv_give_up(void* context) {
   s_limit_timer = NULL;
   chat_fail("No reply from your phone");
@@ -283,7 +290,7 @@ void chat_set_state(State state) {
     s_limit_timer = app_timer_register(state == StateSending ? SEND_LIMIT_MS : ANSWER_LIMIT_MS,
                                        prv_give_up, NULL);
   }
-  layer_set_hidden(s_button_layer, chat_waiting());
+  prv_update_button();
   prv_layout();
   if (state == StateSending) prv_scroll_to(s_latest_y, true);
   if (state == StateTyping && !s_frame_timer) {
@@ -292,6 +299,12 @@ void chat_set_state(State state) {
     app_timer_cancel(s_frame_timer);
     s_frame_timer = NULL;
   }
+}
+
+void chat_set_needs_setup(bool needs_setup) {
+  s_needs_setup = needs_setup;
+  prv_update_button();
+  layer_mark_dirty(s_content_layer);
 }
 
 void chat_fail(const char* error) {
@@ -365,7 +378,6 @@ static void prv_end_loading(void) {
 
 void chat_finish_history(HistoryStatus status) {
   prv_end_loading();
-  s_needs_setup = status == HistorySetup;
   s_history_failed = status == HistoryFailed;
   s_more = (status == HistoryMore || s_history_failed) && !s_history_full && s_count < MAX_MESSAGES;
   prv_layout_in_place(0);

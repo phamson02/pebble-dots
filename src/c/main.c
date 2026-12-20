@@ -7,6 +7,7 @@
 #define OUTBOX_SIZE (QUESTION_SIZE + 64)
 #define SEND_TRIES 10
 #define SEND_RETRY_MS 500
+#define CONNECTED_KEY 1
 
 typedef enum {
   KindOlderQuestion,
@@ -87,6 +88,16 @@ static void prv_dictation_done(DictationSession* session, DictationSessionStatus
     }
     prv_ask();
   }
+}
+
+static void prv_set_connected(bool connected) {
+  if (connected != persist_read_bool(CONNECTED_KEY)) {
+    persist_write_bool(CONNECTED_KEY, connected);
+  }
+  if (!connected && s_dictation) {
+    dictation_session_stop(s_dictation);
+  }
+  chat_set_needs_setup(!connected);
 }
 
 static void prv_listen(void) {
@@ -173,14 +184,17 @@ static void prv_inbox_received(DictionaryIterator* iter, void* context) {
   if (error && s_question[0]) {
     chat_fail(error->value->cstring);
   }
-  if (more) chat_finish_history(more->value->int32);
+  if (more) {
+    prv_set_connected(more->value->int32 != HistorySetup);
+    chat_finish_history(more->value->int32);
+  }
 
   const Tuple* kind = dict_find(iter, MESSAGE_KEY_KIND);
   if (kind) prv_receive_chunk(iter, kind->value->int32);
 }
 
 static void prv_select_click(ClickRecognizerRef recognizer, void* context) {
-  if (chat_waiting()) {
+  if (chat_waiting() || (chat_needs_setup() && !s_question[0])) {
     return;
   }
   if (chat_state() == StateFailed && s_question[0]) {
@@ -209,7 +223,11 @@ static void prv_init(void) {
   if (s_dictation) {
     dictation_session_enable_confirmation(s_dictation, false);
   }
-  prv_listen();
+  if (persist_read_bool(CONNECTED_KEY)) {
+    prv_listen();
+  } else {
+    chat_set_needs_setup(true);
+  }
 }
 
 static void prv_deinit(void) {
