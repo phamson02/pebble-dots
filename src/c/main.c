@@ -2,6 +2,7 @@
 #include "phone.h"
 #include "recorder.h"
 #include "sound.h"
+#include "theme.h"
 #include "voice.h"
 
 #define GLANCE_SIZE 64
@@ -119,6 +120,11 @@ static void prv_set_dot_name(const char* name) {
   s_dot_name[length] = '\0';
 }
 
+static void prv_set_color(int32_t color) {
+  theme_set(color);
+  layer_mark_dirty(window_get_root_layer(s_window));
+}
+
 static bool prv_latest(bool mine, const char* text, int32_t number, time_t sent, bool current) {
   if (!chat_show_latest(mine, text, number, sent, current, voice_open())) return false;
   if (!mine && current) s_question[0] = '\0';
@@ -201,6 +207,7 @@ static void prv_window_unload(Window* window) {
 
 static void prv_init(void) {
   app_touch_navigation_enable(true);
+  theme_load();
   s_window = window_create();
   window_set_window_handlers(s_window, (WindowHandlers){
                                            .load = prv_window_load,
@@ -215,6 +222,7 @@ static void prv_init(void) {
       .clear = chat_clear,
       .remove = chat_remove,
       .name = prv_set_dot_name,
+      .color = prv_set_color,
       .transcript = prv_transcript,
       .status = prv_status,
       .error = prv_error,

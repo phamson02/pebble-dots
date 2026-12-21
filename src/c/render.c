@@ -3,6 +3,7 @@
 #include "card.h"
 #include "eyes.h"
 #include "metrics.h"
+#include "theme.h"
 
 #define SMALL_COLOR GColorDarkGray
 #define TYPING_COLOR GColorLightGray
@@ -172,7 +173,7 @@ static void prv_draw_typing(GContext* ctx, const ChatView* view, int16_t y) {
   const int16_t x = mine ? view->size.w - MARGIN - TYPING_WIDTH : MARGIN;
   const GRect box = GRect(x, y, TYPING_WIDTH, TYPING_HEIGHT);
 
-  graphics_context_set_fill_color(ctx, mine ? BUBBLE_COLOR : TYPING_COLOR);
+  graphics_context_set_fill_color(ctx, mine ? theme_color() : TYPING_COLOR);
   graphics_fill_rect(ctx, box, BUBBLE_RADIUS,
                      GCornersAll & ~(mine ? GCornerBottomRight : GCornerBottomLeft));
   if (view->emoji[0] && !mine) {
@@ -242,7 +243,7 @@ static void prv_draw_new(GContext* ctx, GRect box, bool selected) {
   };
   GPath shape = {.num_points = ARRAY_LENGTH(points), .points = points, .offset = box.origin};
 
-  graphics_context_set_fill_color(ctx, BUBBLE_COLOR);
+  graphics_context_set_fill_color(ctx, theme_color());
   gpath_draw_filled(ctx, &shape);
   if (selected) {
     graphics_context_set_stroke_color(ctx, GColorBlack);
@@ -309,7 +310,7 @@ void render_chat(GContext* ctx, const ChatLayout* layout, const Message* message
       prv_draw_label(ctx, message->time, GRect(0, y, size.w, LABEL_HEIGHT));
     }
     if (message->mine) {
-      graphics_context_set_fill_color(ctx, BUBBLE_COLOR);
+      graphics_context_set_fill_color(ctx, theme_color());
       graphics_fill_rect(ctx, box, BUBBLE_RADIUS, GCornersAll & ~GCornerBottomRight);
       prv_draw_text(ctx, message->text, render_font(false),
                     GRect(box.origin.x + BUBBLE_PADDING, box.origin.y,

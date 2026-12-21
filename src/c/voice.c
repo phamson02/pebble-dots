@@ -2,6 +2,7 @@
 
 #include "chat.h"
 #include "recorder.h"
+#include "theme.h"
 
 #define RECORD_LIMIT_S 120
 #define COUNTDOWN_S 10
@@ -105,7 +106,7 @@ static void prv_draw(Layer* layer, GContext* ctx) {
   if (ending) left.size.w = area.size.w * s_seconds_left / COUNTDOWN_S;
   graphics_context_set_fill_color(ctx, GColorLightGray);
   graphics_fill_rect(ctx, area, 0, GCornerNone);
-  graphics_context_set_fill_color(ctx, GColorSpringBud);
+  graphics_context_set_fill_color(ctx, theme_color());
   graphics_fill_rect(ctx, left, 0, GCornerNone);
   area.origin.y += (area.size.h - TEXT_HEIGHT) / 2;
   area.size.h = TEXT_HEIGHT;

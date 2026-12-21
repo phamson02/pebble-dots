@@ -6,48 +6,14 @@ const COOKIE = '__Secure-next-auth.session-token=';
 const renewals = c => c.calls.filter(x => x.path.startsWith('/api/auth/session'));
 const saved = c => [c.storage.get('pico.accessToken'), c.storage.get('dots.sessionToken')];
 
-async function paste(c, text) {
-  const {els} = c.page();
+test('existing web sessions survive upgrades without a new sign-in', async () => {
+  const c = boot(signedIn(fixtureToken(), 'session-1'));
   await tick();
-  els.token.value = text;
-  els.save.onclick();
-  await tick();
-  return els;
-}
-
-test('pasting the whole page tries the session, then promises to stay signed in', async () => {
-  const c = boot();
-  const access = fixtureToken();
-  const els = await paste(c, JSON.stringify({user: {}, accessToken: access, sessionToken: 'session-1'}, null, 2));
-  assert.match(els.status.textContent, /stays signed in/);
-  assert.equal(els.token.value, '');
-  const [check, ...others] = c.calls;
-  assert.equal(check.path, '/api/auth/session');
-  assert.equal(check.headers.Cookie, COOKIE + 'session-1');
-  assert.ok(others.length && others.every(x => !x.headers.Cookie && x.headers.Authorization !== 'Bearer ' + access));
-  assert.equal(saved(c)[1], 'session-2');
-  assert.equal('Bearer ' + saved(c)[0], others[0].headers.Authorization);
-  const visible = JSON.stringify([c.packets, await c.config({type: 'status'}), c.page().url]);
-  assert.ok(!saved(c).some(token => visible.includes(token)));
-  await c.config({type: 'disconnect'});
+  assert.ok((await c.config({type:'status'})).connected);
+  assert.equal(saved(c)[1], 'session-1');
+  assert.ok(c.calls.every(req => !req.headers.Cookie && req.method === 'GET'));
+  await c.config({type:'disconnect'});
   assert.equal(c.storage.size, 0);
-});
-
-test('a session ChatGPT refuses still connects until the access token expires', async () => {
-  const c = boot(new Map(), req => { if (req.path === '/api/auth/session') req.status = 403; });
-  const access = fixtureToken();
-  const els = await paste(c, JSON.stringify({accessToken: access, sessionToken: 'session-1'}));
-  assert.match(els.status.textContent, /Connected until/);
-  assert.deepEqual(saved(c), [access, undefined]);
-});
-
-test('a signed-out page asks to sign in and sends nothing', async () => {
-  for (const text of ['{}', 'null', '{"WARNING_BANNER":"x"}', '', 'hello']) {
-    const c = boot();
-    const els = await paste(c, text);
-    assert.match(els.result.textContent, /Sign in to ChatGPT/);
-    assert.equal(c.calls.length, 0);
-  }
 });
 
 test('an expired access token is renewed once before anything else is sent', async () => {

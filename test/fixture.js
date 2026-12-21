@@ -62,12 +62,19 @@ function boot(storage = new Map(), override = () => {}, live = false) {
   const room = {id: 'r', type: 'DM', app_source: 'chatgpt:messaging', aeon_id: 'a',
     members: [{aeon_id: 'a', account_user_id: 'dot'}]};
   const response = ({path, body}) => {
+    if (path === '/api/accounts/deviceauth/usercode')
+      return {user_code: 'ABCD-1234', device_auth_id: 'private-attempt-id', interval: '5'};
+    if (path === '/api/accounts/deviceauth/token')
+      return {authorization_code: 'short+lived', code_verifier: 'proof/with=symbols'};
+    if (path === '/oauth/token')
+      return {access_token: fixtureToken(7200), refresh_token: 'rotated-refresh'};
+    if (path === '/oauth/revoke') return {};
     if (path === '/transcribe') return {text: 'Test question'};
     if (path.startsWith('/api/auth/session')) return {accessToken: fixtureToken(7200), sessionToken: 'session-2'};
     if (path === '/celsius/ws/user') return {websocket_url: 'wss://ws.chatgpt.com/?fixture=' + calls.length};
     if (path === '/tbo/primary') return {selection: {
       available: true, messaging_room_id: 'r', aeon_id: 'a', thread_id: 't'}};
-    if (path === '/tbo/by-thread/t') return {display_name: 'Juniper', status: 'active', id: 'a', messaging_room_id: 'r'};
+    if (path === '/tbo/by-thread/t') return {display_name: 'Juniper', avatar_manifest: {appearance: {color: 'coral'}}, status: 'active', id: 'a', messaging_room_id: 'r'};
     if (path === '/messaging/rooms/r') return room;
     if (path === '/messaging/rooms/r/messages' && body)
       return {id: 'q', request_id: body.request_id};
@@ -87,13 +94,21 @@ function boot(storage = new Map(), override = () => {}, live = false) {
     headers = {};
     setRequestHeader(key, value) { this.headers[key] = value; }
     open(method, url) {
+      if (url.startsWith('https://auth.openai.com/')) {
+        assert.equal(method, 'POST');
+        this.path = new URL(url).pathname;
+        assert.equal(url, 'https://auth.openai.com' + this.path);
+        this.method = method;
+        return;
+      }
       assert.match(url, /^https:\/\/chatgpt\.com\/(backend-api\/|api\/auth\/session(\?|$))/);
       this.path = url.slice('https://chatgpt.com'.length).replace(/^\/backend-api/, '');
       this.method = method;
     }
     abort() { this.cancelled = true; this.onabort(); }
     send(json) {
-      this.body = this.path === '/transcribe' ? Buffer.from(json) : JSON.parse(json);
+      if (this.path === '/oauth/token') this.body = Object.fromEntries(new URLSearchParams(json));
+      else this.body = this.path === '/transcribe' ? Buffer.from(json) : JSON.parse(json);
       calls.push(this);
       queueMicrotask(() => {
         if (this.cancelled) return;
@@ -179,17 +194,28 @@ function boot(storage = new Map(), override = () => {}, live = false) {
       assert.ok(url.startsWith('data:text/html;charset=utf-8,'));
       const html = decodeURIComponent(url.slice(url.indexOf(',') + 1));
       const els = {};
-      for (const [, id] of html.matchAll(/id="(\w+)"/g)) els[id] = {};
+      for (const [, id] of html.matchAll(/id="(\w+)"/g)) els[id] = {style: {}};
       const context = {
-        document: {getElementById: id => els[id]}, setTimeout() {},
+        document: {
+          getElementById: id => els[id],
+          execCommand(name) { assert.equal(name, 'copy'); context.copied = context.selected.textContent; return true; },
+          addEventListener(type, fn) { assert.equal(type, 'visibilitychange'); this.resume = fn; }
+        },
+        getSelection: () => ({
+          selectAllChildren(node) { context.selected = node; },
+          removeAllRanges() { context.selected = null; }
+        }),
+        setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+        clearTimeout(fn) { timers.delete(fn); },
         Pebble: {
           addEventListener(type, fn) { assert.equal(type, 'ready'); fn({target: 'pkjs'}); },
+          openUrl(link) { context.opened = link; return Promise.resolve(true); },
           sendMessage(target, data) { assert.equal(target, 'pkjs'); return config(data); }
         }
       };
       context.window = context;
       vm.runInNewContext(html.match(/<script>([\s\S]+)<\/script>/)[1], context);
-      return {els, html, url};
+      return {els, html, url, context};
     }
   };
 }

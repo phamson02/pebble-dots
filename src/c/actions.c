@@ -3,6 +3,7 @@
 #include "card.h"
 #include "reader.h"
 #include "sound.h"
+#include "theme.h"
 #include "volume.h"
 
 #define MAX_CHOICES 10
@@ -28,7 +29,7 @@ static void prv_choice_option(ActionMenu* menu, const ActionMenuItem* item, void
 }
 
 static void prv_volume_option(ActionMenu* menu, const ActionMenuItem* item, void* context) {
-  action_menu_set_result_window(menu, volume_create(BUBBLE_COLOR));
+  action_menu_set_result_window(menu, volume_create(theme_color()));
 }
 
 static void prv_options_closed(ActionMenu* menu, const ActionMenuItem* item, void* context) {
@@ -63,7 +64,7 @@ void actions_open(const Message* message, bool allow_choice, MessageActions acti
   action_menu_open(&(ActionMenuConfig){
       .root_level = options,
       .context = choices,
-      .colors = {.background = BUBBLE_COLOR, .foreground = GColorBlack},
+      .colors = {.background = theme_color(), .foreground = GColorBlack},
       .align = ActionMenuAlignCenter,
       .did_close = prv_options_closed,
   });

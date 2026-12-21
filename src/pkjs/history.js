@@ -66,7 +66,7 @@ module.exports = function history(client, timeline, chat) {
     if (saved) verified.catch(() => {});
     (saved ? Promise.resolve(saved) : verified).then(room => {
       if (stopped) return;
-      if (!oldest) watch.name(room.name);
+      if (!oldest) watch.dot(room);
       chat.follow(room);
       return Promise.all([client.history(room, oldest || timeline.firstSent()), preview]);
     }).then(result => {

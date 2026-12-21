@@ -2,7 +2,6 @@
 
 #include "chat_types.h"
 
-#define BUBBLE_COLOR GColorSpringBud
 #define RECEIPT_HEIGHT 18
 #define TYPING_HEIGHT 28
 #define BUTTON_RADIUS 12

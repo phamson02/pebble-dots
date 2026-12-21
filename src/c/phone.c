@@ -120,6 +120,8 @@ static void prv_inbox_received(DictionaryIterator* iter, void* context) {
   if (remove) s_handlers.remove(remove->value->int32);
   const Tuple* name = dict_find(iter, MESSAGE_KEY_DOT_NAME);
   if (name) s_handlers.name(name->value->cstring);
+  const Tuple* color = dict_find(iter, MESSAGE_KEY_COLOR);
+  if (color) s_handlers.color(color->value->int32);
   const Tuple* turn = dict_find(iter, MESSAGE_KEY_TURN);
   const bool current = !turn || turn->value->int32 == s_turn;
   const Tuple* kind = dict_find(iter, MESSAGE_KEY_KIND);

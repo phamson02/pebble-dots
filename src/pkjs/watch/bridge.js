@@ -1,4 +1,5 @@
 const {format, checkTranscript} = require('./format');
+const colors = require('../colors');
 
 const CHUNK_SIZE = 400;
 const MAX_REPLY = 3000;
@@ -58,13 +59,13 @@ module.exports = {
   remove(number) { return enqueue([{REMOVE: number}]); },
   clear() { return enqueue([{CLEAR: 1}]); },
   transcript(turn, text) { return enqueue([{TURN: turn, QUESTION: text}]); },
-  name(text) {
-    const name = text.replace(/[{}\x00-\x1f]/g, ' ').trim();
-    return enqueue([{DOT_NAME: cut(name, 63)}]);
+  dot(room) {
+    const name = room.name.replace(/[{}\x00-\x1f]/g, ' ').trim();
+    return enqueue([{DOT_NAME: cut(name, 63), COLOR: colors(room.color).watch}]);
   },
   history(status) {
     const packet = {MORE: status};
-    if (status === History.SETUP) packet.DOT_NAME = '';
+    if (status === History.SETUP) Object.assign(packet, {DOT_NAME: '', COLOR: colors().watch});
     return enqueue([packet]);
   },
   status(turn, {typing, emoji, connected, followup}) {

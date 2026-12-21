@@ -17,10 +17,12 @@ function checkRoom(room, profile) {
   const member = room.members.find(person => person.aeon_id === profile.id && person.account_user_id);
   if (!member) throw 'Could not verify the Dot member';
   const name = profile.display_name || member.name;
+  const {appearance} = profile.avatar_manifest || {};
   return {
     id: room.id,
     member: member.account_user_id,
-    name: typeof name === 'string' ? name.trim() : ''
+    name: typeof name === 'string' ? name.trim() : '',
+    color: appearance && appearance.color || profile.color
   };
 }
 
@@ -29,7 +31,7 @@ function verifyDot(request) {
     const selected = result.selection;
     if (!selected || !selected.available || !selected.aeon_id ||
         !selected.thread_id || !selected.messaging_room_id) {
-      throw 'Choose a primary Dot in ChatGPT';
+      throw 'Set up a Dot in ChatGPT';
     }
     return request('/tbo/by-thread/' + encodeURIComponent(selected.thread_id)).then(profile => {
       if (profile.status !== 'active' || profile.id !== selected.aeon_id ||
@@ -112,7 +114,6 @@ function client(tokens, onRenew) {
     expired: connection.expired,
     tokens: connection.tokens,
     expires: connection.expires,
-    checkSession: connection.checkSession,
     close: connection.close,
     socketUrl() {
       return request('/celsius/ws/user').then(endpoint => endpoint.websocket_url);

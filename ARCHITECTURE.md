@@ -11,7 +11,9 @@ Start at [index.js](src/pkjs/index.js) for Pebble events and [conversation.js](s
 | Concern | Owner |
 | --- | --- |
 | Sign-in UI, credentials and saved chat storage | [settings.js](src/pkjs/settings.js) |
-| Authenticated requests, renewal and cancellation | [chatgpt/session.js](src/pkjs/chatgpt/session.js) |
+| One-time codes and token exchanges | [chatgpt/device.js](src/pkjs/chatgpt/device.js) |
+| Request timeouts and cancellation | [chatgpt/http.js](src/pkjs/chatgpt/http.js) |
+| Authenticated requests and renewal | [chatgpt/session.js](src/pkjs/chatgpt/session.js) |
 | Primary Dot verification, room reads and sends, speech requests | [chatgpt/client.js](src/pkjs/chatgpt/client.js) |
 | Native messages, attachments and suggested replies | [chatgpt/messages.js](src/pkjs/chatgpt/messages.js) |
 | Socket subscription and room filtering | [chatgpt/live.js](src/pkjs/chatgpt/live.js) |
@@ -23,6 +25,14 @@ Start at [index.js](src/pkjs/index.js) for Pebble events and [conversation.js](s
 | Watch text encoding and packet transport | [watch/format.js](src/pkjs/watch/format.js) and [watch/bridge.js](src/pkjs/watch/bridge.js) |
 
 A message has an `id`, `mine`, plain `text`, `time` in seconds, `options` and optional `rows`. History arrives newest first. Live updates arrive oldest first. Both use the same parser. Only the watch formatter inserts row and choice separators. Read aloud uses plain text.
+
+## Sign-in
+
+Settings starts a Codex device login. The page shows the one-time code and opens OpenAI in the browser. The phone polls for approval while Dots stays open on the watch, even if the page closes. Closing Dots discards a pending sign-in. Tokens never reach the page or the watch.
+
+An approval can be exchanged only once. The new client then checks the primary Dot, its profile and its room. It repeats a failed check until it passes or the user cancels, doubling the wait up to 30 seconds. Rejected credentials end the sign-in.
+
+Save credentials only after these checks. Write both tokens together, because renewing can replace both. Concurrent requests share one renewal. **Disconnect** deletes both tokens and asks OpenAI to revoke the refresh token, without waiting for an answer. Sign-ins pasted into 0.2.0 or earlier keep their own renewal until disconnected.
 
 ## One timeline per room
 
@@ -38,7 +48,7 @@ Only an explicit deletion produces `REMOVE`. Only a verified room switch produce
 
 [chat.c](src/c/chat.c) owns the message buffer, selection, scrolling and timers. It passes a snapshot of the screen state to [render.c](src/c/render.c). Layout computes the boxes used for drawing and hit testing. Drawing reads those boxes without updating the chat. [card.c](src/c/card.c) measures and paints structured rows and choices.
 
-[actions.c](src/c/actions.c) opens the menu for a numbered reply. Actions look up the message by number because new history can shift its position while the menu is open. [eyes.c](src/c/eyes.c) draws the Dot's eyes and runs their timer. [voice.c](src/c/voice.c) handles the listening bar and recording limit. [recorder.c](src/c/recorder.c) records on the watch from the first frame, holds up to four seconds until the phone is ready, and sends numbered packets. [dictation.js](src/pkjs/dictation.js) puts them back together. `DICTATE` follows the last packet, so the phone already has the whole recording. [sound.c](src/c/sound.c) buffers and plays audio. Sound travels both ways in the format of [adpcm.c](src/c/adpcm.c) and [adpcm.js](src/pkjs/adpcm.js), which must match.
+[actions.c](src/c/actions.c) opens the menu for a numbered reply. Actions look up the message by number because new history can shift its position while the menu is open. [theme.c](src/c/theme.c) saves the Dot's color. [colors.js](src/pkjs/colors.js) maps ChatGPT's color names to watch and page colors. [eyes.c](src/c/eyes.c) draws the Dot's eyes and runs their timer. [voice.c](src/c/voice.c) handles the listening bar and recording limit. [recorder.c](src/c/recorder.c) records on the watch from the first frame, holds up to four seconds until the phone is ready, and sends numbered packets. [dictation.js](src/pkjs/dictation.js) puts them back together. `DICTATE` follows the last packet, so the phone already has the whole recording. [sound.c](src/c/sound.c) buffers and plays audio. Sound travels both ways in the format of [adpcm.c](src/c/adpcm.c) and [adpcm.js](src/pkjs/adpcm.js), which must match.
 
 ## Rules worth preserving
 

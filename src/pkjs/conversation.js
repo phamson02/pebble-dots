@@ -64,6 +64,7 @@ module.exports = function conversation(api, stopSpeaking) {
     return api.verify().then(verified => {
       if (stopped) return;
       const changed = room && room.id !== verified.id;
+      const restyled = room && (room.name !== verified.name || room.color !== verified.color);
       room = verified;
       settings.saveRoom(room);
       if (changed) {
@@ -72,6 +73,8 @@ module.exports = function conversation(api, stopSpeaking) {
         switching = true;
         settings.saveRecent({room: room.id, turns: []});
         open();
+      } else if (restyled) {
+        watch.dot(room);
       }
       return room;
     });

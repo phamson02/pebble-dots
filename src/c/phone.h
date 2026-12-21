@@ -9,6 +9,7 @@ typedef struct {
   void (*clear)(void);
   void (*remove)(int32_t number);
   void (*name)(const char* name);
+  void (*color)(int32_t color);
   void (*transcript)(const char* text);
   void (*status)(State state, const char* emoji);
   void (*error)(const char* error);

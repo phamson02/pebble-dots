@@ -14,14 +14,15 @@ Dots is unofficial and uses private ChatGPT endpoints that can change.
 ## Install
 
 1. Get Dots from the [Pebble app store](https://apps.repebble.com/7adec8a7b59b4951a7ff5687), or open `dots.pbw` from the [latest release](https://github.com/phamson02/pebble-dots/releases/latest) with the Pebble app. It needs PebbleOS 4.44.3 or later.
-2. Choose a primary Dot in ChatGPT.
-3. Open Dots on your watch, then go to **Dots → Settings** in the Pebble app and follow the steps there.
+2. Set up a Dot in ChatGPT.
+3. Open Dots on your watch and keep it open. In the Pebble app, go to **Dots → Settings** and tap **Get sign-in code**.
+4. Tap **Copy and open browser**, paste the code and approve. OpenAI shows the request as Codex, and it covers more than your Dot. If OpenAI asks, turn on device code login in ChatGPT's Security settings.
 
 The [privacy policy](PRIVACY.md) explains what Dots stores and sends.
 
 ## Use
 
-Dots listens as soon as you open it. Press **Select** to send, or **Back** to read the chat instead. Hold **Select** to talk again. Press **Select** on a reply to hear it read aloud or pick a suggested response.
+Dots listens as soon as you open it. Press **Select** to send, or **Back** to read the chat instead. Hold **Select** to talk again. Press **Select** on a reply to hear it read aloud or pick a suggested response. Dots takes its color from your Dot.
 
 ## Build
 

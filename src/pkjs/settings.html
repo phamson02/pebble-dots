@@ -6,96 +6,149 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <title>Dots settings</title>
 <style>
-:root {color-scheme: light dark; font: 16px/1.45 system-ui,sans-serif}
-body {margin: 0 auto; max-width: 30rem; padding: 1.4rem}
-h1 {margin: 0; letter-spacing: -.04em; font-size: 1.65rem}
-#status {font-weight: 600; margin: .45rem 0 1.5rem}
-label {font-weight: 600}
-input,button {border: 1px solid #878787; width: 100%; box-sizing: border-box;
- padding: .8rem; border-radius: .75rem; font: inherit; margin: .5rem 0}
-button {background: #adf655; color: #17220b; border-color: transparent; font-weight: 700}
-button:disabled {opacity: .55}
-#forget, #browser {background: transparent; color: inherit; border-color: #888}
-ol {padding-left: 1.3rem}
-small {display: block; margin: .5rem 0 1rem}
-#result {margin: .5rem 0; font-weight: 600}
-code {overflow-wrap: anywhere; font-size: .92em}
+:root {
+  color-scheme: light dark; font: 16px/1.45 system-ui, sans-serif;
+  --page: #fff; --ink: #111; --muted: #5e5e5e; --card: #f2f2f0; --line: #c9c9c5; --lime: #af0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {--page: #121212; --ink: #f3f3f3; --muted: #a9a9a9; --card: #232323; --line: #4a4a4a}
+}
+* {box-sizing: border-box; margin: 0}
+[hidden] {display: none !important}
+body {max-width: 30rem; margin: auto; padding: 1.25rem; background: var(--page); color: var(--ink)}
+header {display: flex; align-items: center; gap: .9rem; margin-bottom: 1.5rem}
+h1 {font-size: 1.35rem; line-height: 1.25}
+#status, .hint {color: var(--muted)}
+.hint {font-size: .875rem; margin-top: .75rem}
+#result {background: var(--card); border-radius: .75rem; padding: .8rem 1rem; margin-bottom: 1.5rem; font-weight: 600}
+
+#logo {flex: none; width: 3.5rem; height: 3.5rem; padding: .6rem; border-radius: 1rem; background: var(--lime)}
+#logo path {fill: #fff; stroke: #000; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round}
+#logo .eyes {transform-origin: 50% 41%}
+#logo.waiting .eyes {animation: blink 2.5s infinite}
+@keyframes blink {0%, 90%, 100% {transform: none} 95% {transform: scaleY(.1)}}
+
+button {width: 100%; min-height: 3rem; padding: .7rem; border: 1px solid transparent;
+  border-radius: .75rem; background: var(--lime); color: #000; font: inherit; font-weight: 700}
+button:active {opacity: .7}
+button.quiet {margin-top: .75rem; background: none; border-color: var(--line); color: inherit; font-weight: 600}
+
+#code {display: block; margin: .75rem 0; padding: 1.1rem 0; border-radius: .75rem; background: var(--card);
+  font: 700 1.9rem/1.2 ui-monospace, monospace; letter-spacing: .08em; text-align: center; user-select: all}
 </style>
 </head>
 <body>
-<h1>ChatGPT Dot</h1>
-<p id="status" role="status">Checking connection…</p>
-<small>Allow the watch microphone in Pebble. Dots listens on launch. Press Select or tap the Listening bar to send audio to ChatGPT and the transcript to your Dot. Back cancels the recording.</small>
-<small>Dots saves the last four messages on this phone. Disconnect removes them and your sign-in.</small>
-<div id="setup" hidden>
-<ol>
-<li>In a browser signed in to ChatGPT, open <code>https://chatgpt.com/api/auth/session</code>.</li>
-<li>Select and copy everything on that page.</li>
-<li>Paste it below, then clear your clipboard.</li>
-</ol>
-<button id="browser" hidden>Open ChatGPT in browser</button>
-<label for="token">Copied page</label>
-<input type="password" id="token" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="65536" placeholder="Paste everything here">
-<small>It contains the keys to your whole ChatGPT account, so never share it. Dots keeps them on this phone to stay signed in, and sends them only to ChatGPT. Disconnect removes them.</small>
-<button id="save">Connect to Dot</button>
+<header>
+<div id="logo">
+<svg viewBox="0 0 80 80" aria-hidden="true">
+<path d="M18 5 H62 L75 18 V48 L62 61 H39 L25 75 V61 H18 L5 48 V18 Z"/>
+<path class="eyes" d="M29 26 V39 M51 26 V39"/>
+</svg>
 </div>
-<p id="result" role="alert"></p>
-<button id="forget" hidden>Disconnect</button>
+<div>
+<h1 id="title">Dots</h1>
+<p id="status" role="status">Checking…</p>
+</div>
+</header>
+
+<p id="result" role="alert" hidden></p>
+
+<section id="setup" hidden>
+<button id="begin">Get sign-in code</button>
+<p class="hint">Keep Dots open on your watch. OpenAI will ask you to approve Codex, which covers more than your Dot.</p>
+</section>
+
+<section id="waiting" hidden>
+<div id="instructions" hidden>
+<p>Enter this code at <strong>auth.openai.com/codex/device</strong></p>
+<code id="code"></code>
+<button id="browser"></button>
+</div>
+<button id="cancel" class="quiet">Cancel</button>
+<p class="hint">Keep Dots open on your watch.</p>
+</section>
+
+<section id="connected" hidden>
+<button id="forget" class="quiet">Disconnect</button>
+<p class="hint">Removes your sign-in and saved messages from this phone.</p>
+</section>
+
 <script>
 (function () {
   function el(id) { return document.getElementById(id); }
+  let timer, started = false, requestId = 0;
+
+  function statusText(state) {
+    if (state.verifying) return 'Checking your Dot…';
+    if (state.pending) return state.code ? 'Waiting for approval…' : 'Signing in…';
+    if (!state.connected) return 'Not connected';
+    if (!state.expires) return 'Connected';
+    return 'Connected until ' + new Date(state.expires).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'});
+  }
+
   function render(state) {
-    if (!state || state.error) {
-      el('result').textContent = state && state.error || 'Reopen Dots on your watch and try again.';
+    if (state.error || state.pending) {
+      timer = setTimeout(function() { request('status'); }, 1000);
+    }
+    if (state.error) {
+      el('status').textContent = 'Open Dots on your watch';
       return;
     }
-    el('status').textContent = !state.connected ? 'Not connected' : state.expires ?
-      'Connected until ' + new Date(state.expires).toLocaleString() : 'Connected and stays signed in';
-    el('setup').hidden = !!state.connected || !!state.reopen;
-    el('forget').hidden = !state.connected;
-    el('result').textContent = state.note || '';
+    el('title').textContent = state.connected ? state.name || 'Your Dot' : 'Dots';
+    el('status').textContent = statusText(state);
+    el('logo').style.background = state.color;
+    el('logo').className = state.pending ? 'waiting' : '';
+    el('result').textContent = state.note;
+    el('result').hidden = !state.note;
+    el('setup').hidden = state.connected || state.reopen || state.pending;
+    el('waiting').hidden = !state.pending;
+    el('instructions').hidden = !state.code;
+    if (el('code').textContent !== state.code) {
+      el('code').textContent = state.code;
+      el('browser').textContent = 'Copy and open browser';
+    }
+    el('connected').hidden = !state.connected;
   }
-  function request(data) {
-    el('save').disabled = el('forget').disabled = true;
+
+  function request(type) {
+    clearTimeout(timer);
+    const id = ++requestId;
     if (!window.Pebble || !Pebble.sendMessage) {
-      el('status').textContent = 'Open Settings in the latest Pebble app with Dots running.';
+      el('status').textContent = 'Update the Pebble app';
       return;
     }
-    Pebble.sendMessage('pkjs', data).then(render, function() {
-      render(null);
-    }).then(function() { el('save').disabled = el('forget').disabled = false; });
+    Pebble.sendMessage('pkjs', {type: type}).catch(function() {
+      return {error: true};
+    }).then(function(state) {
+      if (id === requestId) render(state);
+    });
   }
-  el('save').onclick = function() {
-    const text = el('token').value.trim();
-    let page;
-    el('token').value = '';
-    try { page = JSON.parse(text); } catch (_) { page = {accessToken: text}; }
-    if (!page || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(page.accessToken)) {
-      el('result').textContent = 'Sign in to ChatGPT in the browser, then copy the whole page again.';
-      return;
-    }
-    el('result').textContent = 'Checking your Dot…';
-    request({type:'connect', access:page.accessToken, session:page.sessionToken});
+
+  el('begin').onclick = function() { request('begin'); };
+  el('cancel').onclick = function() { request('cancel'); };
+  el('forget').onclick = function() { request('disconnect'); };
+  el('browser').onclick = function() {
+    const selection = getSelection();
+    selection.selectAllChildren(el('code'));
+    if (document.execCommand('copy')) el('browser').textContent = 'Copied. Open browser';
+    selection.removeAllRanges();
+    if (Pebble.openUrl) Pebble.openUrl('https://auth.openai.com/codex/device').catch(function() {});
   };
-  el('forget').onclick = function() { request({type:'disconnect'}); };
-  if (window.Pebble && Pebble.openUrl) {
-    el('browser').hidden = false;
-    el('browser').onclick = function() {
-      Pebble.openUrl('https://chatgpt.com/api/auth/session').catch(function() {
-        el('result').textContent = 'Open the address above in your phone browser.';
-      });
-    };
-  }
-  let started = false;
+
   function start() {
     if (started) return;
+    clearTimeout(fallback);
     started = true;
-    request({type:'status'});
+    request('status');
   }
+  const fallback = setTimeout(start, 1500);
   if (window.Pebble && Pebble.addEventListener) {
     Pebble.addEventListener('ready', function(e) { if (e.target === 'pkjs') start(); });
   }
-  setTimeout(start, 1500);
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden) clearTimeout(timer);
+    else if (started) request('status');
+  });
 })();
 </script>
 </body>

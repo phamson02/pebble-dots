@@ -1,0 +1,85 @@
+const SETUP = 'Reconnect to ChatGPT';
+const OFFLINE = 'Check your phone connection';
+const TEMPORARY = 'ChatGPT is temporarily unavailable';
+const SEND_TIMEOUT = new Error('Message timed out');
+
+function validToken(value) {
+  return typeof value === 'string' && /^[^\s;,]{1,16384}$/.test(value);
+}
+
+function isTemporary(error) {
+  return error === OFFLINE || error === TEMPORARY;
+}
+
+function httpError(status) {
+  if (status === 401) return SETUP;
+  if (status === 429) return 'ChatGPT rate limit. Try later';
+  if (status === 403) return 'ChatGPT blocked the request';
+  if (status === 408 || status === 500) return TEMPORARY;
+  if (!status || status >= 502) return OFFLINE;
+  if (status < 200 || status >= 300) return 'ChatGPT is unavailable';
+}
+
+function transport() {
+  const pending = new Set();
+  let closed = false;
+
+  function send(url, headers, body, handleStatus) {
+    return new Promise((resolve, reject) => {
+      if (closed) return reject(SETUP);
+      const xhr = new XMLHttpRequest();
+      const upload = body && body.contentType;
+      const form = typeof body === 'string';
+      const contentType = upload || (form ? 'application/x-www-form-urlencoded' : 'application/json');
+      const timeout = upload ? 60000 : 8000;
+      const timeoutError = body && body.idempotency_token ? SEND_TIMEOUT : OFFLINE;
+      pending.add(xhr);
+      // Some PebbleKit runtimes ignore xhr.timeout.
+      const timer = setTimeout(() => {
+        finish(timeoutError);
+        xhr.abort();
+      }, timeout + 500);
+
+      function finish(error, value) {
+        clearTimeout(timer);
+        if (!pending.delete(xhr)) return;
+        if (error) reject(error);
+        else resolve(value);
+      }
+
+      xhr.open(body ? 'POST' : 'GET', url, true);
+      xhr.timeout = timeout;
+      Object.keys(headers).forEach(name => xhr.setRequestHeader(name, headers[name]));
+      if (body) xhr.setRequestHeader('Content-Type', contentType);
+      xhr.ontimeout = () => finish(timeoutError);
+      xhr.onerror = xhr.onabort = () => {
+        finish(xhr._notAllowed ? 'Allow ' + url.split('/')[2] + ' in Dots permissions' : OFFLINE);
+      };
+      xhr.onload = () => {
+        if (handleStatus) {
+          const result = handleStatus(xhr.status);
+          if (result === null) return finish(null, null);
+          if (result) return finish(result);
+        }
+        const error = httpError(xhr.status);
+        if (error) return finish(error);
+        try { finish(null, JSON.parse(xhr.responseText)); }
+        catch (_) { finish('Unexpected ChatGPT response'); }
+      };
+      if (upload) xhr.send(body.data);
+      else if (form) xhr.send(body);
+      else xhr.send(body ? JSON.stringify(body) : null);
+    });
+  }
+
+  return {
+    send,
+    get closed() { return closed; },
+    close() {
+      closed = true;
+      pending.forEach(xhr => xhr.abort());
+    }
+  };
+}
+
+module.exports = {transport, httpError, validToken, isTemporary, SETUP, OFFLINE, SEND_TIMEOUT};

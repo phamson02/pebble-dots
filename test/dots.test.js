@@ -2,13 +2,13 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {boot, entry, fixtureToken, item, metadata, signedIn, tick} = require('./fixture');
 
-test('bundle has only the ChatGPT domain and no desktop connection', () => {
+test('bundle has only the ChatGPT and sign-in domains and no desktop connection', () => {
   const info = metadata;
   assert.equal(info.displayName, 'Dots');
   assert.equal(info.shortName, 'Dots');
   assert.equal(info.longName, 'Dots');
   assert.deepEqual(info.usesPermissions, [
-    {name: 'Internet', parameters: {domains: ['chatgpt.com']}}, 'WatchMicrophone'
+    {name: 'Internet', parameters: {domains: ['chatgpt.com', 'auth.openai.com']}}, 'WatchMicrophone'
   ]);
   assert.ok(info.capabilities.includes('configurable'));
   assert.equal(info.manifestVersion, 2);
@@ -18,29 +18,42 @@ test('bundle has only the ChatGPT domain and no desktop connection', () => {
   assert.doesNotMatch(bundle, /config\.secret|\/talk\b|\/pkjs\/config\.js|:8737|\/(home|Users)\//);
 });
 
-test('settings connects with an access token alone, restores history, then forgets it', async () => {
+test('browser sign-in verifies the Dot, restores history, then forgets it', async () => {
   const c = boot();
-  const token = fixtureToken();
-  const {els, html} = c.page();
+  const {els, html, context} = c.page();
   await tick();
-  assert.match(html, /type="password"/);
-  assert.match(html, /Checking your Dot…/);
+  assert.doesNotMatch(html, /type="password"|api\/auth\/session|accessToken|sessionToken/);
   assert.equal(c.packets.at(-1).MORE, -2);
   assert.equal(c.calls.length, 0);
   assert.equal(els.setup.hidden, false);
-  els.token.value = token;
-  els.save.onclick();
+  els.begin.onclick();
   await tick();
-  assert.equal(els.token.value, '');
+  await c.poll(1000);
+  assert.equal(els.code.textContent, 'ABCD-1234');
+  assert.equal(els.waiting.hidden, false);
+  els.browser.onclick();
+  assert.equal(context.copied, 'ABCD-1234');
+  assert.equal(context.opened, 'https://auth.openai.com/codex/device');
+  assert.equal(c.storage.size, 0);
+  await c.poll(5000);
+  context.document.resume();
+  await tick();
+  assert.equal(els.code.textContent, '');
   assert.equal(els.setup.hidden, true);
-  assert.equal(els.forget.hidden, false);
-  assert.match(els.result.textContent, /verified/);
-  assert.deepEqual([...c.storage.keys()].sort(), ['dots.recent', 'dots.room', 'pico.accessToken']);
-  assert.equal(c.storage.get('pico.accessToken'), token);
-  assert.ok(c.calls.every(x => x.headers.Authorization === 'Bearer ' + token &&
+  assert.equal(els.connected.hidden, false);
+  assert.equal(els.title.textContent, 'Juniper');
+  assert.equal(els.logo.style.background, '#ff8066');
+  assert.equal(els.status.textContent, 'Connected');
+  assert.equal(els.result.hidden, true);
+  assert.deepEqual([...c.storage.keys()].sort(), ['dots.device', 'dots.recent', 'dots.room']);
+  const {access, refresh} = JSON.parse(c.storage.get('dots.device'));
+  assert.ok(c.calls.slice(3).every(x => x.headers.Authorization === 'Bearer ' + access &&
     x.headers['ChatGPT-Account-Id'] === 'fixture' && x.method === 'GET'));
   assert.deepEqual(c.packets.filter(p => p.TEXT).map(p => p.TEXT), ['Hello', 'Hi']);
-  assert.ok(!JSON.stringify([c.page().url, c.packets, await c.config({type:'status'})]).includes(token));
+  const visible = JSON.stringify([c.page().url, c.packets, c.logs, await c.config({type:'status'})]);
+  for (const secret of [access, refresh, 'private-attempt-id', 'proof/with=symbols']) {
+    assert.ok(!visible.includes(secret));
+  }
   const resumed = boot(c.storage);
   await tick();
   assert.equal(resumed.packets.find(p => p.TEXT).TEXT, 'Hello');
@@ -58,15 +71,19 @@ test('settings connects with an access token alone, restores history, then forge
   assert.equal(boot(c.storage).calls.length, 0);
 });
 
-test('refuses expired tokens and unverified rooms without sending a question', async () => {
+test('refuses expired saved tokens and unverified rooms without sending a question', async () => {
+  const expired = boot(signedIn(fixtureToken(-10)));
+  assert.equal(expired.calls.length, 0);
+  assert.equal(expired.storage.size, 0);
   const c = boot(new Map(), req => req.path === '/messaging/rooms/r' ? {id: 'other'} : null);
-  assert.match((await c.config({type:'connect', access: fixtureToken(-10)})).error, /expired/);
-  assert.equal(c.calls.length, 0);
-  assert.match((await c.config({type:'connect', access: fixtureToken()})).error, /room/);
+  await c.config({type:'begin'});
+  await tick();
+  await c.poll(5000);
+  assert.match((await c.config({type:'status'})).note, /room/);
   c.ask(1);
   await tick();
   assert.equal(c.storage.size, 0);
-  assert.ok(c.calls.every(x => x.method === 'GET'));
+  assert.ok(c.calls.slice(3).every(x => x.method === 'GET'));
   assert.match(c.packets.at(-1).ERROR, /settings/);
 });
 
@@ -112,8 +129,10 @@ test('a rejected saved token is removed, and reopening allows reconnecting', asy
   assert.equal(storage.size, 0);
   assert.equal(c.packets.at(-1).MORE, -2);
   const reopened = boot(storage);
-  const result = await reopened.config({type: 'connect', access: fixtureToken()});
-  assert.ok(result.expires > Date.now());
+  await reopened.config({type: 'begin'});
+  await tick();
+  await reopened.poll(5000);
+  assert.ok((await reopened.config({type: 'status'})).connected);
   await tick();
   assert.equal(reopened.packets[0].MORE, -2);
   assert.equal(reopened.packets.find(p => p.TEXT).TEXT, 'Hello');
@@ -121,9 +140,8 @@ test('a rejected saved token is removed, and reopening allows reconnecting', asy
 
 test('disconnect while checking a token cannot restore it after cancellation', async () => {
   const c = boot();
-  const pending = c.config({type: 'connect', access: fixtureToken(), session: 'session-1'});
+  c.config({type: 'begin'});
   await c.config({type: 'disconnect'});
-  await pending;
   await tick();
   assert.equal(c.storage.size, 0);
   assert.equal(c.timers.size, 0);
@@ -139,6 +157,25 @@ test('the launcher gets the verified name and clears it on disconnect', async ()
   await c.config({type: 'disconnect'});
   await tick();
   assert.equal(c.packets.at(-1).DOT_NAME, '');
+});
+
+test('the watch follows a Dot that changes its look, and goes back to lime on disconnect', async () => {
+  let look = {avatar_manifest: {appearance: {color: 'violet'}}};
+  const c = boot(signedIn(), req => req.path === '/tbo/by-thread/t' ?
+    {display_name: 'Juniper', status: 'active', id: 'a', messaging_room_id: 'r', ...look} : null);
+  const colors = watch => watch.packets.filter(p => 'COLOR' in p).map(p => p.COLOR);
+  await tick();
+  assert.deepEqual(colors(c), [0xaa55ff]);
+  for (const [next, color] of [[{color: 'pink'}, 0xff55aa], [{avatar_manifest: {}}, 0xaaff00], [{color: 'unheard of'}, 0xaaff00]]) {
+    look = next;
+    const reopened = boot(c.storage, req => req.path === '/tbo/by-thread/t' ?
+      {display_name: 'Juniper', status: 'active', id: 'a', messaging_room_id: 'r', ...look} : null);
+    await tick();
+    assert.equal(colors(reopened).at(-1), color);
+  }
+  await c.config({type: 'disconnect'});
+  await tick();
+  assert.equal(colors(c).at(-1), 0xaaff00);
 });
 
 test('an unverified room never supplies a launcher name or history', async () => {
