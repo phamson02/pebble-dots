@@ -41,6 +41,7 @@ typedef struct {
   GBitmap* picture;
   int frame;
   int selected;
+  int choice;
   int16_t top;
   bool more;
   bool loading;

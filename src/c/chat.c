@@ -36,6 +36,7 @@ static AppTimer* s_history_timer;
 static Message s_messages[MAX_MESSAGES];
 static int s_count;
 static int s_picked = -1;
+static int s_choice = -1;
 static time_t s_last_reply;
 static GPoint s_touched;
 static int16_t s_scroll_target;
@@ -87,11 +88,14 @@ static bool prv_selectable(int i) { return i == s_count ? s_layout.new_shown : !
 
 static GRect prv_item_box(int i) { return i == s_count ? s_layout.new_box : s_messages[i].box; }
 
-static bool prv_visible(int i) {
-  const GRect box = prv_item_box(i);
-  return box.origin.y + box.size.h >= prv_top() + MIN_VISIBLE &&
-         box.origin.y + MIN_VISIBLE <= prv_top() + prv_view_size().h;
+static bool prv_visible_at(GRect box, int16_t top) {
+  return box.origin.y + box.size.h >= top + MIN_VISIBLE &&
+         box.origin.y + MIN_VISIBLE <= top + prv_view_size().h;
 }
+
+static bool prv_box_visible(GRect box) { return prv_visible_at(box, prv_top()); }
+
+static bool prv_visible(int i) { return prv_box_visible(prv_item_box(i)); }
 
 // The item picked last, or else the nearest message on screen.
 static int prv_selected(void) {
@@ -113,6 +117,25 @@ static void prv_update_button(void) {
 
 static bool prv_can_talk(void) {
   return s_loaded && !s_needs_setup && !voice_open() && !chat_sending() && s_state != StateFailed;
+}
+
+static int prv_choice_count(int i) {
+  return i >= 0 && i < s_count && s_messages[i].card && prv_can_talk()
+             ? card_choice_count(s_messages[i].text)
+             : 0;
+}
+
+static GRect prv_choice_box(int i, int choice) {
+  return card_choice_box(s_messages[i].text, render_font(true), s_messages[i].box, choice);
+}
+
+// The suggested reply picked in the selected message. One scrolled off screen can't be sent,
+// but one still scrolling into view can.
+static int prv_choice(void) {
+  if (s_choice < 0 || prv_selected() != s_picked || s_choice >= prv_choice_count(s_picked)) return -1;
+  const GRect box = prv_choice_box(s_picked, s_choice);
+  const bool arriving = s_scroll_target && prv_visible_at(box, s_scroll_target);
+  return arriving || prv_box_visible(box) ? s_choice : -1;
 }
 
 static EyesMood prv_mood(void) {
@@ -164,6 +187,7 @@ static ChatView prv_view(void) {
 static void prv_draw_content(Layer* layer, GContext* ctx) {
   ChatView view = prv_view();
   view.selected = voice_open() ? -1 : prv_selected();
+  view.choice = prv_choice();
   render_chat(ctx, &s_layout, s_messages, s_count, &view);
 }
 
@@ -212,6 +236,7 @@ static bool prv_replace_message(int i, const char* text) {
   message.time = s_messages[i].time;
   free(s_messages[i].text);
   s_messages[i] = message;
+  if (i == s_picked) s_choice = -1;
   return true;
 }
 
@@ -220,14 +245,14 @@ static const char* prv_message_text(int32_t number) {
   return index < 0 ? NULL : s_messages[index].text;
 }
 
-static void prv_choose(const char* label, int32_t number) {
-  const int i = prv_find(number);
-  if (i < 0) return;
-  char* choices = strchr(s_messages[i].text, CHOICE);
-  if (!choices) return;
-  *choices = '\0';
+static void prv_send_choice(int i, int choice) {
+  const int32_t number = s_messages[i].number;
+  char* text = card_choice_text(s_messages[i].text, choice);
+  if (!text) return;
+  card_remove_choices(s_messages[i].text);
   prv_replace_message(i, s_messages[i].text);
-  s_handlers.reply(label, number);
+  s_handlers.reply(text, number);
+  free(text);
 }
 
 void chat_open_selected(void) {
@@ -237,10 +262,14 @@ void chat_open_selected(void) {
     s_handlers.listen(NULL, NULL);
     return;
   }
-  actions_open(&s_messages[selected], prv_can_talk(), (MessageActions){
+  const int choice = prv_choice();
+  if (choice >= 0) {
+    prv_send_choice(selected, choice);
+    return;
+  }
+  actions_open(&s_messages[selected], (MessageActions){
       .text = prv_message_text,
       .read_aloud = s_handlers.read_aloud,
-      .choose = prv_choose,
   });
 }
 
@@ -262,6 +291,14 @@ static void prv_touch(const TouchEvent* event, void* context) {
     const GRect box = prv_item_box(i);
     if (prv_selectable(i) && grect_contains_point(&box, &point)) {
       s_picked = i;
+      s_choice = -1;
+      for (int choice = prv_choice_count(i) - 1; choice >= 0; choice--) {
+        const GRect choice_box = prv_choice_box(i, choice);
+        if (grect_contains_point(&choice_box, &point)) {
+          prv_send_choice(i, choice);
+          return;
+        }
+      }
       layer_mark_dirty(s_content_layer);
       chat_open_selected();
       return;
@@ -489,7 +526,10 @@ bool chat_show_latest(bool mine, const char* text, int32_t number, time_t sent, 
     prv_layout_in_place(prv_first_visible());
   }
   if (scroll) {
-    if (!mine) s_picked = s_count - 1;
+    if (!mine) {
+      s_picked = s_count - 1;
+      s_choice = -1;
+    }
     prv_scroll_to_newest();
   }
   if (!mine && !quiet) {
@@ -508,10 +548,30 @@ static int prv_next_item(int step) {
   return -1;
 }
 
+// Down enters a message's suggested replies, and Up leaves them again.
+static int prv_next_choice(int step) {
+  const int selected = prv_selected();
+  const int count = prv_choice_count(selected);
+  const int current = prv_choice();
+  if (current >= 0) return current + step < count ? current + step : -1;
+  for (int i = 0; step > 0 && i < count; i++) {
+    if (prv_box_visible(prv_choice_box(selected, i))) return i;
+  }
+  return -1;
+}
+
 static void prv_pick(int i) {
   s_picked = i;
+  s_choice = -1;
   if (i == s_count) s_collapsed = true;
   prv_layout();
+}
+
+static void prv_reveal(GRect box, bool up) {
+  const int16_t top = prv_top();
+  const int16_t start = box.origin.y - GAP;
+  const int16_t end = box.origin.y + box.size.h + GAP - prv_view_size().h;
+  prv_scroll_to(up ? MIN(top, MAX(start, end)) : MAX(top, MIN(start, end)), true);
 }
 
 static void prv_scroll_click(ClickRecognizerRef recognizer, void* context) {
@@ -519,14 +579,22 @@ static void prv_scroll_click(ClickRecognizerRef recognizer, void* context) {
   const int16_t page = view - SCROLL_OVERLAP;
   const int16_t top = prv_top();
   const bool up = click_recognizer_get_button_id(recognizer) == BUTTON_ID_UP;
-  const int next = prv_next_item(up ? -1 : 1);
+  const int choice = prv_next_choice(up ? -1 : 1);
+  const bool leaving = up && prv_choice() == 0;
+  const int next = leaving ? s_picked : prv_next_item(up ? -1 : 1);
+
+  if (choice >= 0) {
+    prv_pick(prv_selected());
+    s_choice = choice;
+    prv_reveal(prv_choice_box(s_picked, choice), up);
+    return;
+  }
 
   if (next >= 0 && prv_visible(next)) {
-    const GRect box = prv_item_box(next);
-    const int16_t start = box.origin.y + TEXT_LIFT - GAP;
-    const int16_t end = box.origin.y + TEXT_LIFT + box.size.h + GAP - view;
+    GRect box = prv_item_box(next);
+    box.origin.y += TEXT_LIFT;
     prv_pick(next);
-    prv_scroll_to(up ? MIN(top, MAX(start, end)) : MAX(top, MIN(start, end)), true);
+    prv_reveal(box, up);
     return;
   }
   if (!up && top + view >= s_layout.height && prv_can_talk()) {

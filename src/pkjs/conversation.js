@@ -1,4 +1,4 @@
-const {OPENING_SIZE} = require('./chatgpt/client');
+const {OPENING_SIZE, requestId} = require('./chatgpt/client');
 const {SETUP} = require('./chatgpt/session');
 const settings = require('./settings');
 const follow = require('./follow');
@@ -8,11 +8,6 @@ const createDelivery = require('./watch/delivery');
 const watch = require('./watch/bridge');
 
 const CHAT_CHANGED = 'Chat changed';
-
-function requestId() {
-  return 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () =>
-    Math.floor(Math.random() * 16).toString(16));
-}
 
 module.exports = function conversation(api, stopSpeaking) {
   let room = settings.savedRoom();
@@ -135,7 +130,9 @@ module.exports = function conversation(api, stopSpeaking) {
     if (switching || (replyTo && !message)) return watch.error(number, CHAT_CHANGED);
     const picked = findOption(message, text);
     if (!question || question.number !== number) {
-      question = {number, text, picked, id: requestId(), after: '', answer: null, sending: false};
+      // A picked option must match its text exactly. A retry must repeat the same message.
+      const marked = !picked && settings.watchFriendly();
+      question = {number, text, picked, marked, id: requestId(), after: '', answer: null, sending: false};
       timeline.local(question);
     }
     const turn = question;

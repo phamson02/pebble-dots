@@ -2,12 +2,19 @@ const session = require('./session');
 const messages = require('./messages');
 const {OFFLINE, SEND_TIMEOUT} = session;
 
+const {WATCH_MARK} = messages;
+
 const UNCONFIRMED = 'Could not confirm delivery';
 const MESSAGE_LIMIT = 32;
 const OPENING_SIZE = 4;
 const PAGE_SIZE = 10;
 // A few messages have nothing to show. ChatGPT is slow to return links, so this asks for few.
 const SPARE = 4;
+
+function requestId() {
+  return 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () =>
+    Math.floor(Math.random() * 16).toString(16));
+}
 
 function checkRoom(room, profile) {
   if (room.id !== profile.messaging_room_id || room.aeon_id !== profile.id ||
@@ -78,7 +85,7 @@ function client(tokens, onRenew) {
   function ask(room, question) {
     sent.add(question.id);
     const body = {
-      content: {text: question.text},
+      content: {text: question.text + (question.marked ? ' ' + WATCH_MARK : '')},
       request_id: question.id,
       idempotency_token: question.id
     };
@@ -140,4 +147,4 @@ function client(tokens, onRenew) {
   };
 }
 
-module.exports = {client, OPENING_SIZE};
+module.exports = {client, requestId, OPENING_SIZE};

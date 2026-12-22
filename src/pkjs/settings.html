@@ -33,6 +33,12 @@ button {width: 100%; min-height: 3rem; padding: .7rem; border: 1px solid transpa
 button:active {opacity: .7}
 button.quiet {margin-top: .75rem; background: none; border-color: var(--line); color: inherit; font-weight: 600}
 
+#connected label {display: flex; align-items: center; justify-content: space-between; font-weight: 600}
+#connected input {width: 1.5rem; height: 1.5rem; accent-color: var(--ink)}
+#watch {margin-bottom: 2rem}
+textarea {display: block; width: 100%; margin-top: .5rem; padding: .8rem; border: 1px solid var(--line);
+  border-radius: .75rem; background: var(--card); color: inherit; font: inherit; font-size: .9375rem; resize: vertical}
+
 #code {display: block; margin: .75rem 0; padding: 1.1rem 0; border-radius: .75rem; background: var(--card);
   font: 700 1.9rem/1.2 ui-monospace, monospace; letter-spacing: .08em; text-align: center; user-select: all}
 </style>
@@ -69,6 +75,17 @@ button.quiet {margin-top: .75rem; background: none; border-color: var(--line); c
 </section>
 
 <section id="connected" hidden>
+<div id="watch">
+<label>Watch-friendly answers <input id="friendly" type="checkbox"></label>
+<p class="hint">Ends your questions with ⌚ so your Dot can keep answers short.</p>
+<div id="lesson" hidden>
+<p class="hint" id="explain">This message tells your Dot what ⌚ means. Edit it if you like, but keep the ⌚.</p>
+<textarea id="rule" rows="9" maxlength="2000" aria-labelledby="explain"></textarea>
+<button id="teach" class="quiet"></button>
+<button id="restore" class="quiet" hidden>Restore the original text</button>
+<p class="hint">Send it once, and again whenever you change it.</p>
+</div>
+</div>
 <button id="forget" class="quiet">Disconnect</button>
 <p class="hint">Removes your sign-in and saved messages from this phone.</p>
 </section>
@@ -76,7 +93,7 @@ button.quiet {margin-top: .75rem; background: none; border-color: var(--line); c
 <script>
 (function () {
   function el(id) { return document.getElementById(id); }
-  let timer, started = false, requestId = 0;
+  let timer, started = false, requestId = 0, state = {}, savedRule;
 
   function statusText(state) {
     if (state.verifying) return 'Checking your Dot…';
@@ -86,8 +103,16 @@ button.quiet {margin-top: .75rem; background: none; border-color: var(--line); c
     return 'Connected until ' + new Date(state.expires).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'});
   }
 
-  function render(state) {
-    if (state.error || state.pending) {
+  function renderRule() {
+    const text = el('rule').value;
+    el('teach').disabled = state.teaching || !text.trim();
+    el('teach').textContent = state.teaching ? 'Sending…' : 'Teach my Dot';
+    el('restore').hidden = text === state.defaultRule;
+  }
+
+  function render(latest) {
+    state = latest;
+    if (state.error || state.pending || state.teaching) {
       timer = setTimeout(function() { request('status'); }, 1000);
     }
     if (state.error) {
@@ -108,16 +133,21 @@ button.quiet {margin-top: .75rem; background: none; border-color: var(--line); c
       el('browser').textContent = 'Copy and open browser';
     }
     el('connected').hidden = !state.connected;
+    el('friendly').checked = state.friendly;
+    el('lesson').hidden = !state.friendly;
+    // Checking the status again must not undo an edit in progress.
+    if (savedRule !== state.rule) el('rule').value = savedRule = state.rule;
+    renderRule();
   }
 
-  function request(type) {
+  function request(type, value) {
     clearTimeout(timer);
     const id = ++requestId;
     if (!window.Pebble || !Pebble.sendMessage) {
       el('status').textContent = 'Update the Pebble app';
       return;
     }
-    Pebble.sendMessage('pkjs', {type: type}).catch(function() {
+    Pebble.sendMessage('pkjs', {type: type, value: value}).catch(function() {
       return {error: true};
     }).then(function(state) {
       if (id === requestId) render(state);
@@ -127,6 +157,13 @@ button.quiet {margin-top: .75rem; background: none; border-color: var(--line); c
   el('begin').onclick = function() { request('begin'); };
   el('cancel').onclick = function() { request('cancel'); };
   el('forget').onclick = function() { request('disconnect'); };
+  el('friendly').onchange = function() { request('friendly', el('friendly').checked); };
+  el('teach').onclick = function() { request('teach', el('rule').value); };
+  el('rule').oninput = renderRule;
+  el('restore').onclick = function() {
+    el('rule').value = state.defaultRule;
+    renderRule();
+  };
   el('browser').onclick = function() {
     const selection = getSelection();
     selection.selectAllChildren(el('code'));

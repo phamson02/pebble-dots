@@ -1,3 +1,6 @@
+// Ends each question from the watch, so the Dot can answer for a small screen.
+const WATCH_MARK = '⌚';
+
 // An Intelligent UI answer arrives as a post: a component, its data, and the same in Markdown.
 function posts(content) {
   return (content.attachments || []).filter(item => item.type === 'post')
@@ -55,6 +58,10 @@ function plainText(content, attachments) {
   return text;
 }
 
+function withoutMark(text) {
+  return text.replace(/\s*⌚\ufe0f?$/, '') || text;
+}
+
 function inOrder(messages) {
   return messages.slice().sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 }
@@ -69,9 +76,10 @@ function turns(ordered, dotMember) {
   for (const message of ordered) {
     if (!message.id || message.deleted_at) continue;
     const attachments = posts(message.content || {});
-    const text = plainText(message.content, attachments);
-    if (!text) continue;
+    const plain = plainText(message.content, attachments);
+    if (!plain) continue;
     const mine = message.account_user_id !== dotMember;
+    const text = mine ? withoutMark(plain) : plain;
     const time = Math.floor(Date.parse(message.created_at) / 1000);
     const turn = {id: message.id, mine, text, time, options: choices(message)};
     const items = rows(attachments);
@@ -122,4 +130,4 @@ function sameContent(a, b) {
     JSON.stringify(a.rows) === JSON.stringify(b.rows);
 }
 
-module.exports = {history, updates, sameContent};
+module.exports = {history, updates, sameContent, WATCH_MARK};

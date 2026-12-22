@@ -26,6 +26,8 @@ Start at [index.js](src/pkjs/index.js) for Pebble events and [conversation.js](s
 
 A message has an `id`, `mine`, plain `text`, `time` in seconds, `options` and optional `rows`. History arrives newest first. Live updates arrive oldest first. Both use the same parser. Only the watch formatter inserts row and choice separators. Read aloud uses plain text.
 
+With **Watch-friendly answers** on, [client.js](src/pkjs/chatgpt/client.js) ends each question with ⌚, except a picked choice, whose text must match the option. The parser removes the mark from the user's own messages, so the watch never shows it. The default rule sent by **Teach my Dot** is in [settings.js](src/pkjs/settings.js), which stores only an edited one.
+
 ## Sign-in
 
 Settings starts a Codex device login. The page shows the one-time code and opens OpenAI in the browser. The phone polls for approval while Dots stays open on the watch, even if the page closes. Closing Dots discards a pending sign-in. Tokens never reach the page or the watch.
@@ -46,7 +48,7 @@ Only an explicit deletion produces `REMOVE`. Only a verified room switch produce
 
 [phone.c](src/c/phone.c) assembles chunks and calls typed handlers in [main.c](src/c/main.c). The app decides whether an incoming reply belongs to the current turn. A late reply still appears in the chat while a newer question is pending.
 
-[chat.c](src/c/chat.c) owns the message buffer, selection, scrolling and timers. It passes a snapshot of the screen state to [render.c](src/c/render.c). Layout computes the boxes used for drawing and hit testing. Drawing reads those boxes without updating the chat. [card.c](src/c/card.c) measures and paints structured rows and choices.
+[chat.c](src/c/chat.c) owns the message buffer, selection, scrolling and timers. It passes a snapshot of the screen state to [render.c](src/c/render.c). Layout computes the boxes used for drawing and hit testing. Drawing reads those boxes without updating the chat. [card.c](src/c/card.c) measures and paints structured rows and choices, and finds the box of a choice for taps and button presses.
 
 [actions.c](src/c/actions.c) opens the menu for a numbered reply. Actions look up the message by number because new history can shift its position while the menu is open. [theme.c](src/c/theme.c) saves the Dot's color. [colors.js](src/pkjs/colors.js) maps ChatGPT's color names to watch and page colors. [eyes.c](src/c/eyes.c) draws the Dot's eyes and runs their timer. [voice.c](src/c/voice.c) handles the listening bar and recording limit. [recorder.c](src/c/recorder.c) records on the watch from the first frame, holds up to four seconds until the phone is ready, and sends numbered packets. [dictation.js](src/pkjs/dictation.js) puts them back together. `DICTATE` follows the last packet, so the phone already has the whole recording. [sound.c](src/c/sound.c) buffers and plays audio. Sound travels both ways in the format of [adpcm.c](src/c/adpcm.c) and [adpcm.js](src/pkjs/adpcm.js), which must match.
 

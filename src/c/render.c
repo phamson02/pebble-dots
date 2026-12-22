@@ -59,7 +59,7 @@ static GRect prv_box(bool mine, const char* text, int16_t view_width) {
     return GRect(view_width - MARGIN - bubble_width, 0, bubble_width, size.h + BUBBLE_PADDING);
   }
   const GRect box = GRect(MARGIN, 0, width, TEXT_HEIGHT_MAX);
-  const int16_t height = card_found(text) ? card_draw(NULL, text, render_font(true), box)
+  const int16_t height = card_found(text) ? card_draw(NULL, text, render_font(true), box, -1)
                                           : prv_measure(text, render_font(true), width).h;
   return GRect(MARGIN, 0, width, height);
 }
@@ -192,14 +192,14 @@ static void prv_draw_typing(GContext* ctx, const ChatView* view, int16_t y) {
   }
 }
 
-static void prv_draw_reply(GContext* ctx, const Message* message, bool selected) {
+static void prv_draw_reply(GContext* ctx, const Message* message, bool selected, int choice) {
   const GRect box = message->box;
   const GRect bar = GRect(BAR_X, box.origin.y + TEXT_LIFT, BAR_WIDTH, box.size.h);
 
   graphics_context_set_fill_color(ctx, selected ? GColorBlack : BAR_COLOR);
   graphics_fill_rect(ctx, bar, 1, GCornersAll);
   if (message->card) {
-    card_draw(ctx, message->text, render_font(true), box);
+    card_draw(ctx, message->text, render_font(true), box, selected ? choice : -1);
     return;
   }
   graphics_context_set_text_color(ctx, GColorBlack);
@@ -317,7 +317,7 @@ void render_chat(GContext* ctx, const ChatLayout* layout, const Message* message
                           box.size.w - 2 * BUBBLE_PADDING, box.size.h),
                     GColorBlack, GTextAlignmentLeft);
     } else {
-      prv_draw_reply(ctx, message, i == selected);
+      prv_draw_reply(ctx, message, i == selected, view->choice);
     }
   }
 
