@@ -5,6 +5,7 @@ const {OFFLINE, SEND_TIMEOUT} = session;
 const {WATCH_MARK} = messages;
 
 const UNCONFIRMED = 'Could not confirm delivery';
+const UPLOAD_TIMEOUT = 60000;
 const MESSAGE_LIMIT = 32;
 const OPENING_SIZE = 4;
 const PAGE_SIZE = 10;
@@ -96,7 +97,7 @@ function client(tokens, onRenew) {
     const matches = item => item.id && item.request_id === question.id && !item.deleted_at;
 
     function post(retry) {
-      return request(roomPath(room.id) + '/messages', body).then(message => {
+      return request(roomPath(room.id) + '/messages', {json: body, timeoutError: SEND_TIMEOUT}).then(message => {
         if (!matches(message)) throw UNCONFIRMED;
         return message.id;
       }).catch(error => {
@@ -118,9 +119,7 @@ function client(tokens, onRenew) {
   return {
     ask,
     verify,
-    expired: connection.expired,
     tokens: connection.tokens,
-    expires: connection.expires,
     close: connection.close,
     socketUrl() {
       return request('/celsius/ws/user').then(endpoint => endpoint.websocket_url);
@@ -135,10 +134,10 @@ function client(tokens, onRenew) {
       return read(room, 'after', after).then(items => messages.updates(items, room.member, sent));
     },
     speak(text, onPart) {
-      return request('/read-aloud/synthesize?format=opus', {message_parts: [text]}, onPart);
+      return request('/read-aloud/synthesize?format=opus', {json: {message_parts: [text]}, onPart});
     },
     transcribe(audio) {
-      return request('/transcribe', audio).then(result => {
+      return request('/transcribe', Object.assign({timeout: UPLOAD_TIMEOUT}, audio)).then(result => {
         const text = typeof result.text === 'string' ? result.text.trim() : '';
         if (!text || text.includes('\0')) throw 'No speech detected';
         return text;

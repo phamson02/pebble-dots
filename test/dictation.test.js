@@ -36,7 +36,7 @@ test('Select sends one complete WAV with the existing sign-in', async () => {
   await tick();
   const [upload, message] = posts(c);
   assert.equal(upload.path, '/transcribe');
-  assert.equal(upload.headers.Authorization, 'Bearer ' + c.storage.get('pico.accessToken'));
+  assert.equal(upload.headers.Authorization, 'Bearer ' + JSON.parse(c.storage.get('dots.device')).access);
   assert.equal(upload.headers['ChatGPT-Account-Id'], 'fixture');
   assert.equal(upload.headers.Cookie, undefined);
   const boundary = upload.headers['Content-Type'].split('boundary=')[1];
@@ -160,6 +160,6 @@ test('disconnect discards an unfinished recording', async () => {
   c.submit(1);
   await c.config({type: 'disconnect'});
   await tick();
-  assert.deepEqual(posts(c), []);
+  assert.deepEqual(posts(c).filter(x => x.path !== '/oauth/revoke'), []);
   assert.equal(c.storage.size, 0);
 });

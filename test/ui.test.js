@@ -130,7 +130,6 @@ test('cached cards keep structured rows and render without a second transfer', a
   c.history.unshift(card);
   await tick();
   const [saved] = JSON.parse(c.storage.get('dots.recent')).turns;
-  assert.equal(saved.drawn, undefined);
   assert.deepEqual(saved.rows[0], {title: 'Boil water', detail: '2 litres · salted', emoji: '☁️'});
   assert.doesNotMatch(saved.text, /[\x1e\x1f]/);
 

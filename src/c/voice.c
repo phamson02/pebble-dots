@@ -3,6 +3,7 @@
 #include "chat.h"
 #include "recorder.h"
 #include "theme.h"
+#include "util.h"
 
 #define RECORD_LIMIT_S 120
 #define COUNTDOWN_S 10
@@ -20,13 +21,8 @@ static void (*s_time_up)(void);
 
 bool voice_open(void) { return s_open; }
 
-static void prv_cancel_limit(void) {
-  if (s_limit) app_timer_cancel(s_limit);
-  s_limit = NULL;
-}
-
 static void prv_close(void) {
-  prv_cancel_limit();
+  cancel_timer(&s_limit);
   s_open = false;
   layer_mark_dirty(s_layer);
 }

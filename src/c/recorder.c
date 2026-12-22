@@ -2,14 +2,13 @@
 
 #include "adpcm.h"
 #include "phone.h"
+#include "util.h"
 
 #define BUFFER_SIZE 32768
 #define PACKET_MIN 800
 #define PACKET_MAX 3800
 #define SEND_MS 100
 #define GAIN 3
-
-#define MIN(a, b) ((a) < (b) ? (a) : (b))
 
 static uint8_t s_buffer[BUFFER_SIZE];
 static Adpcm s_adpcm;
@@ -74,8 +73,7 @@ void recorder_stop(void) { mic_capture_stop(); }
 
 void recorder_cancel(void) {
   recorder_stop();
-  if (s_timer) app_timer_cancel(s_timer);
-  s_timer = NULL;
+  cancel_timer(&s_timer);
   s_flushed = NULL;
   s_recorded = s_sent = s_sending = 0;
   s_index = 0;

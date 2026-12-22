@@ -1,6 +1,7 @@
 #include "sound.h"
 
 #include "adpcm.h"
+#include "util.h"
 
 #define QUEUE_SIZE 16384
 #define BLOCK_SAMPLES 256
@@ -19,14 +20,10 @@ static Adpcm s_adpcm;
 static int s_volume;
 static AppTimer* s_timer;
 
-static int prv_clamp(int value, int min, int max) {
-  return value < min ? min : value > max ? max : value;
-}
-
 // The speaker stops at 100%, so louder volumes amplify the samples.
 static int16_t prv_amplify(int sample) {
   if (s_volume > SPEAKER_MAX) sample = sample * s_volume / SPEAKER_MAX;
-  return prv_clamp(sample, INT16_MIN, INT16_MAX);
+  return clamp(sample, INT16_MIN, INT16_MAX);
 }
 
 static void prv_decode_block(void) {
@@ -61,7 +58,7 @@ void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) 
   if (first) {
     sound_stop();
     s_volume = sound_volume();
-    const int volume = prv_clamp(s_volume, 0, SPEAKER_MAX);
+    const int volume = clamp(s_volume, 0, SPEAKER_MAX);
     if (!speaker_stream_open(SpeakerPcmFormat_16kHz_16bit, volume)) return;
     s_received = s_decoded = 0;
     s_block_size = s_block_written = 0;
@@ -74,8 +71,7 @@ void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) 
 }
 
 void sound_stop(void) {
-  if (s_timer) app_timer_cancel(s_timer);
-  s_timer = NULL;
+  cancel_timer(&s_timer);
   speaker_stop();
 }
 
@@ -88,5 +84,5 @@ int sound_volume(void) {
 void sound_set_volume(int volume) {
   s_volume = volume;
   persist_write_int(VOLUME_KEY, volume);
-  speaker_set_volume(prv_clamp(volume, 0, SPEAKER_MAX));
+  speaker_set_volume(clamp(volume, 0, SPEAKER_MAX));
 }

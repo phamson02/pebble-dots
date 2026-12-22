@@ -69,7 +69,7 @@ function multipart(audio) {
     offset += part.length;
   });
   write(end);
-  return {contentType: 'multipart/form-data; boundary=' + boundary, data: file.buffer};
+  return {contentType: 'multipart/form-data; boundary=' + boundary, body: file.buffer};
 }
 
 module.exports = {add, take, reset};

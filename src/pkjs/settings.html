@@ -98,9 +98,7 @@ textarea {display: block; width: 100%; margin-top: .5rem; padding: .8rem; border
   function statusText(state) {
     if (state.verifying) return 'Checking your Dot…';
     if (state.pending) return state.code ? 'Waiting for approval…' : 'Signing in…';
-    if (!state.connected) return 'Not connected';
-    if (!state.expires) return 'Connected';
-    return 'Connected until ' + new Date(state.expires).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'});
+    return state.connected ? 'Connected' : 'Not connected';
   }
 
   function renderRule() {

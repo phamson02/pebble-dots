@@ -5,6 +5,7 @@
 #include "eyes.h"
 #include "metrics.h"
 #include "render.h"
+#include "util.h"
 #include "voice.h"
 
 #define TAP_DISTANCE 10
@@ -19,9 +20,6 @@
 #define ANSWER_LIMIT_MS (6 * 60 * 1000)
 #define HISTORY_LIMIT_MS (60 * 1000)
 #define SAME_REPLY_S 15
-
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
-#define MIN(a, b) ((a) < (b) ? (a) : (b))
 
 static ChatLayout s_layout;
 static ChatHandlers s_handlers;
@@ -79,8 +77,18 @@ static GSize prv_view_size(void) {
 
 static int16_t prv_top(void) { return -scroll_layer_get_content_offset(s_scroll_layer).y; }
 
-static Message prv_message(bool mine, const char* text, int32_t number) {
-  return render_measure(mine, text, number, prv_view_size().w);
+static bool prv_create_message(Message* message, bool mine, const char* text, int32_t number,
+                               time_t time) {
+  char* copy = malloc(strlen(text) + 1);
+  if (!copy) return false;
+  *message = render_measure(mine, text, number, prv_view_size().w);
+  message->text = strcpy(copy, text);
+  message->time = time;
+  return true;
+}
+
+static bool prv_fits(const Message* message) {
+  return s_count < MAX_MESSAGES && s_layout.full_height + message->full_height + GAP <= HEIGHT_LIMIT;
 }
 
 // Select acts on the Dot's messages. Item s_count is "New message", shown only while picked.
@@ -229,13 +237,12 @@ static int prv_find(int32_t number) {
 }
 
 static bool prv_replace_message(int i, const char* text) {
-  Message message = prv_message(s_messages[i].mine, text, s_messages[i].number);
-  if (!(message.text = malloc(strlen(text) + 1))) return false;
-  strcpy(message.text, text);
-  message.box = s_messages[i].box;
-  message.time = s_messages[i].time;
-  free(s_messages[i].text);
-  s_messages[i] = message;
+  Message* old = &s_messages[i];
+  Message message;
+  if (!prv_create_message(&message, old->mine, text, old->number, old->time)) return false;
+  message.box = old->box;
+  free(old->text);
+  *old = message;
   if (i == s_picked) s_choice = -1;
   return true;
 }
@@ -344,10 +351,7 @@ static void prv_give_up(void* context) {
 void chat_set_state(State state) {
   const bool at_end = MAX(prv_top(), s_scroll_target) + prv_view_size().h >= s_layout.end_y;
   s_state = state;
-  if (s_limit_timer) {
-    app_timer_cancel(s_limit_timer);
-    s_limit_timer = NULL;
-  }
+  cancel_timer(&s_limit_timer);
   if (chat_waiting()) {
     const uint32_t limit = state == StateTranscribing ? TRANSCRIBE_LIMIT_MS
                            : state == StateSending    ? SEND_LIMIT_MS
@@ -398,25 +402,16 @@ static void prv_remove_oldest(void) {
   prv_remove(0);
   s_more = false;
   s_history_full = true;
+  prv_layout();
 }
 
 static bool prv_add_message(bool mine, const char* text, int32_t number, time_t time) {
-  char* copy;
-  Message message = prv_message(mine, text, number);
-
-  while (s_count == MAX_MESSAGES ||
-         (s_count && s_layout.full_height + message.full_height + GAP > HEIGHT_LIMIT)) {
-    prv_remove_oldest();
-    prv_layout();
-  }
-  while (!(copy = malloc(strlen(text) + 1)) && s_count) {
+  Message message;
+  while (!prv_create_message(&message, mine, text, number, time)) {
+    if (!s_count) return false;
     prv_remove_oldest();
   }
-  if (!copy) {
-    return false;
-  }
-  message.text = strcpy(copy, text);
-  message.time = time;
+  while (s_count && !prv_fits(&message)) prv_remove_oldest();
   s_messages[s_count++] = message;
   return true;
 }
@@ -440,14 +435,13 @@ void chat_show_history(bool mine, const char* text, int32_t number, time_t time,
   if (s_history_full) return;
   const int index = prv_find(after) + 1;
   const bool follow = s_loaded && index == s_count && prv_top() + prv_view_size().h >= s_layout.end_y;
-  Message message = prv_message(mine, text, number);
-  if (s_count == MAX_MESSAGES || s_layout.full_height + message.full_height + GAP > HEIGHT_LIMIT ||
-      !(message.text = malloc(strlen(text) + 1))) {
+  Message message;
+  const bool created = prv_create_message(&message, mine, text, number, time);
+  if (!created || !prv_fits(&message)) {
+    if (created) free(message.text);
     s_history_full = true;
     return;
   }
-  strcpy(message.text, text);
-  message.time = time;
   memmove(s_messages + index + 1, s_messages + index, (s_count - index) * sizeof(Message));
   s_messages[index] = message;
   s_count++;
@@ -468,10 +462,7 @@ static void prv_history_timeout(void* context) {
 }
 
 static void prv_end_loading(void) {
-  if (s_history_timer) {
-    app_timer_cancel(s_history_timer);
-    s_history_timer = NULL;
-  }
+  cancel_timer(&s_history_timer);
   s_loading = false;
   layer_mark_dirty(s_content_layer);
 }
@@ -667,12 +658,8 @@ void chat_load(Window* window, ChatHandlers handlers) {
 
 void chat_unload(Window* window) {
   unobstructed_area_service_unsubscribe();
-  if (s_limit_timer) {
-    app_timer_cancel(s_limit_timer);
-  }
-  if (s_frame_timer) {
-    app_timer_cancel(s_frame_timer);
-  }
+  cancel_timer(&s_limit_timer);
+  cancel_timer(&s_frame_timer);
   prv_end_loading();
   animation_unschedule_all();
   eyes_unload();

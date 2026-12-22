@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const {boot, entry, fixtureToken, item, metadata, signedIn, tick} = require('./fixture');
+const {boot, entry, item, metadata, signedIn, tick} = require('./fixture');
 
 test('bundle has only the ChatGPT and sign-in domains and no desktop connection', () => {
   const info = metadata;
@@ -71,10 +71,7 @@ test('browser sign-in verifies the Dot, restores history, then forgets it', asyn
   assert.equal(boot(c.storage).calls.length, 0);
 });
 
-test('refuses expired saved tokens and unverified rooms without sending a question', async () => {
-  const expired = boot(signedIn(fixtureToken(-10)));
-  assert.equal(expired.calls.length, 0);
-  assert.equal(expired.storage.size, 0);
+test('refuses unverified rooms without sending a question', async () => {
   const c = boot(new Map(), req => req.path === '/messaging/rooms/r' ? {id: 'other'} : null);
   await c.config({type:'begin'});
   await tick();

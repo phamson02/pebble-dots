@@ -3,8 +3,8 @@ const session = require('./chatgpt/session');
 const device = require('./chatgpt/device');
 const colors = require('./colors');
 const html = require('dots-settings');
-const ACCESS_KEY = 'pico.accessToken'; // Keep existing installs signed in after the rename.
-const SESSION_KEY = 'dots.sessionToken';
+// Sign-ins pasted into 0.2.0 or earlier. They no longer work, so delete them.
+const OLD_KEYS = ['pico.accessToken', 'dots.sessionToken'];
 const DEVICE_KEY = 'dots.device';
 const ROOM_KEY = 'dots.room';
 const RECENT_KEY = 'dots.recent';
@@ -26,23 +26,11 @@ let reopen = false;
 let teaching = false;
 let onChange;
 
-function save(tokens) {
-  if (tokens.refresh) {
-    localStorage.setItem(DEVICE_KEY, JSON.stringify(tokens));
-    return;
-  }
-  if (tokens.session) localStorage.setItem(SESSION_KEY, tokens.session);
-  localStorage.setItem(ACCESS_KEY, tokens.access);
-}
+function save(tokens) { localStorage.setItem(DEVICE_KEY, JSON.stringify(tokens)); }
 
 function forget() {
-  localStorage.removeItem(DEVICE_KEY);
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(SESSION_KEY);
-  localStorage.removeItem(ROOM_KEY);
-  localStorage.removeItem(RECENT_KEY);
-  localStorage.removeItem(FRIENDLY_KEY);
-  localStorage.removeItem(RULE_KEY);
+  [DEVICE_KEY, ROOM_KEY, RECENT_KEY, FRIENDLY_KEY, RULE_KEY].concat(OLD_KEYS)
+    .forEach(key => localStorage.removeItem(key));
 }
 
 function savedRoom() { return JSON.parse(localStorage.getItem(ROOM_KEY) || 'null'); }
@@ -97,7 +85,6 @@ function status() {
     connected: !!current,
     name: dot.name || '',
     color: colors(dot.color).page,
-    expires: current ? current.expires() : 0,
     reopen,
     friendly: watchFriendly(),
     teaching,
@@ -128,7 +115,7 @@ function verify(attempt, delay = VERIFY_DELAY) {
     onChange(current);
   }, error => {
     if (pending !== attempt) return;
-    if (error === session.SETUP || error === session.EXPIRED) return fail(attempt, error);
+    if (error === session.SETUP) return fail(attempt, error);
     note = session.description(error);
     attempt.timer = setTimeout(() => verify(attempt, Math.min(delay * 2, MAX_VERIFY_DELAY)), delay);
   }).catch(error => fail(attempt, error));
@@ -164,9 +151,10 @@ function teach(text) {
 
 function configure(event) {
   const {type, value} = event.data || {};
-  const {refresh} = current ? current.tokens() : {};
-  if (type === 'disconnect' && refresh) device.revoke(refresh);
-  if (type === 'disconnect' || (current && current.expired())) disconnect();
+  if (type === 'disconnect') {
+    if (current) device.revoke(current.tokens().refresh);
+    disconnect();
+  }
   if (type === 'cancel') cancel();
   if (type === 'begin' && !pending && !current && !reopen) begin();
   if (type === 'friendly' && current) setWatchFriendly(value);
@@ -181,10 +169,9 @@ function start(sessionChanged) {
   });
   Pebble.addEventListener('configmessage', configure);
   try {
-    const deviceTokens = localStorage.getItem(DEVICE_KEY);
-    const access = localStorage.getItem(ACCESS_KEY);
-    if (deviceTokens) current = client(JSON.parse(deviceTokens), save);
-    else if (access) current = client({access, session: localStorage.getItem(SESSION_KEY) || ''}, save);
+    const tokens = localStorage.getItem(DEVICE_KEY);
+    if (tokens) current = client(JSON.parse(tokens), save);
+    else forget();
   } catch (_) {
     forget();
   }
@@ -193,7 +180,6 @@ function start(sessionChanged) {
 
 function describe(error) {
   if (error === session.SETUP) return 'Open Dots settings in Pebble';
-  if (error === session.EXPIRED) return 'Sign-in expired. Reconnect in Dots settings';
   return session.description(error);
 }
 

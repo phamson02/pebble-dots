@@ -22,7 +22,7 @@ static const char* prv_part_end(const char* text) {
 }
 
 static int16_t prv_draw_part(GContext* ctx, const char* start, const char* end, GFont font,
-                             GColor color, GRect box) {
+                             GRect box) {
   const size_t length = end - start;
   char* text = length ? malloc(length + 1) : NULL;
   if (!text) return 0;
@@ -31,7 +31,7 @@ static int16_t prv_draw_part(GContext* ctx, const char* start, const char* end, 
   const GSize size = graphics_text_layout_get_content_size(
       text, font, box, GTextOverflowModeWordWrap, GTextAlignmentLeft);
   if (ctx) {
-    graphics_context_set_text_color(ctx, color);
+    graphics_context_set_text_color(ctx, GColorBlack);
     graphics_draw_text(ctx, text, font, box, GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
   }
   free(text);
@@ -45,14 +45,14 @@ static int16_t prv_draw_row(GContext* ctx, const char* row, const char* end, GFo
   const char* detail = title ? strchr(title + 1, FIELD) : NULL;
   if (!detail || detail > end) return 0;
   if (title > row + 1) {
-    prv_draw_part(ctx, row + 1, title, fonts_get_system_font(FONT_KEY_GOTHIC_28), GColorBlack, box);
+    prv_draw_part(ctx, row + 1, title, fonts_get_system_font(FONT_KEY_GOTHIC_28), box);
     box.origin.x += ICON_WIDTH;
     box.size.w -= ICON_WIDTH;
   }
-  const int16_t height = prv_draw_part(ctx, title + 1, detail, font, GColorBlack, box);
+  const int16_t height = prv_draw_part(ctx, title + 1, detail, font, box);
   box.origin.y += height;
   return height + prv_draw_part(ctx, detail + 1, end,
-                                fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GColorBlack, box);
+                                fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), box);
 }
 
 // Returns the box of the choice.
@@ -60,7 +60,7 @@ static GRect prv_draw_choice(GContext* ctx, const char* start, const char* end, 
                              GRect box, bool selected) {
   box.origin.y += TEXT_LIFT;
   const GRect inside = grect_inset(box, GEdgeInsets(0, CHOICE_PADDING));
-  box.size.h = prv_draw_part(NULL, start, end, font, GColorBlack, inside) + CHOICE_PADDING;
+  box.size.h = prv_draw_part(NULL, start, end, font, inside) + CHOICE_PADDING;
   if (ctx) {
     graphics_context_set_fill_color(ctx, selected ? theme_color() : GColorLightGray);
     graphics_fill_rect(ctx, box, CHOICE_RADIUS, GCornersAll);
@@ -69,7 +69,7 @@ static GRect prv_draw_choice(GContext* ctx, const char* start, const char* end, 
       graphics_context_set_stroke_width(ctx, 3);
       graphics_draw_round_rect(ctx, box, CHOICE_RADIUS);
     }
-    prv_draw_part(ctx, start, end, font, GColorBlack, inside);
+    prv_draw_part(ctx, start, end, font, inside);
   }
   return box;
 }
@@ -101,7 +101,7 @@ static int16_t prv_draw(GContext* ctx, const char* text, GFont font, GRect box, 
       box.origin.y += drawn.size.h;
     } else {
       box.origin.y += row ? prv_draw_row(ctx, text, end, font, box)
-                          : prv_draw_part(ctx, text, end, font, GColorBlack, box);
+                          : prv_draw_part(ctx, text, end, font, box);
     }
     after_row = row;
     text = end;

@@ -22,10 +22,8 @@ function item(id, text, mine = false) {
     created_at: new Date(id * 1000).toISOString(), content: {text}};
 }
 const topic = 'calpico-chatgpt-messaging';
-function signedIn(access = fixtureToken(), session) {
-  const storage = new Map([['pico.accessToken', access]]);
-  if (session) storage.set('dots.sessionToken', session);
-  return storage;
+function signedIn(access = fixtureToken()) {
+  return new Map([['dots.device', JSON.stringify({access, refresh: 'refresh-1'})]]);
 }
 
 function boot(storage = new Map(), override = () => {}, live = false) {
@@ -70,7 +68,6 @@ function boot(storage = new Map(), override = () => {}, live = false) {
       return {access_token: fixtureToken(7200), refresh_token: 'rotated-refresh'};
     if (path === '/oauth/revoke') return {};
     if (path === '/transcribe') return {text: 'Test question'};
-    if (path.startsWith('/api/auth/session')) return {accessToken: fixtureToken(7200), sessionToken: 'session-2'};
     if (path === '/celsius/ws/user') return {websocket_url: 'wss://ws.chatgpt.com/?fixture=' + calls.length};
     if (path === '/tbo/primary') return {selection: {
       available: true, messaging_room_id: 'r', aeon_id: 'a', thread_id: 't'}};
@@ -101,8 +98,8 @@ function boot(storage = new Map(), override = () => {}, live = false) {
         this.method = method;
         return;
       }
-      assert.match(url, /^https:\/\/chatgpt\.com\/(backend-api\/|api\/auth\/session(\?|$))/);
-      this.path = url.slice('https://chatgpt.com'.length).replace(/^\/backend-api/, '');
+      assert.match(url, /^https:\/\/chatgpt\.com\/backend-api\//);
+      this.path = url.slice('https://chatgpt.com/backend-api'.length);
       this.method = method;
     }
     abort() { this.cancelled = true; this.onabort(); }

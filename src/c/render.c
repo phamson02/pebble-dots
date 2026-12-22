@@ -4,6 +4,7 @@
 #include "eyes.h"
 #include "metrics.h"
 #include "theme.h"
+#include "util.h"
 
 #define SMALL_COLOR GColorDarkGray
 #define TYPING_COLOR GColorLightGray
@@ -28,8 +29,6 @@
 #define NEW_PADDING 4
 #define NEW_CORNER 8
 #define NEW_TAIL 9
-
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
 
 GFont render_font(bool reply) {
   static const char* const labels[] = {FONT_KEY_GOTHIC_18_BOLD, FONT_KEY_GOTHIC_18_BOLD,

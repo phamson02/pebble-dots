@@ -8,10 +8,9 @@ const EXPIRED = 'Code expired';
 const FAILED = 'Sign-in failed';
 
 function exchange(http, fields) {
-  const form = Object.assign({client_id: CLIENT_ID}, fields);
-  const body = Object.keys(form).map(key => key + '=' + encodeURIComponent(form[key])).join('&');
-  return http.send(ISSUER + '/oauth/token', {}, body, status => {
-    if (status === 400) return SETUP;
+  return http.send(ISSUER + '/oauth/token', {
+    form: Object.assign({client_id: CLIENT_ID}, fields),
+    onStatus: status => { if (status === 400) return SETUP; }
   }).then(result => {
     if (!result || !validToken(result.access_token)) throw SETUP;
     const refresh = validToken(result.refresh_token) ? result.refresh_token : fields.refresh_token;
@@ -25,8 +24,8 @@ function refresh(http, token) {
 }
 
 function revoke(token) {
-  const body = {token, token_type_hint: 'refresh_token', client_id: CLIENT_ID};
-  transport().send(ISSUER + '/oauth/revoke', {}, body).catch(() => {});
+  const json = {token, token_type_hint: 'refresh_token', client_id: CLIENT_ID};
+  transport().send(ISSUER + '/oauth/revoke', {json}).catch(() => {});
 }
 
 function begin() {
@@ -50,12 +49,13 @@ function begin() {
 
   function poll() {
     if (Date.now() >= expires) return cancel(EXPIRED);
-    http.send(DEVICE + 'token', {}, {
-      device_auth_id: deviceId, user_code: code
-    }, status => {
-      if (status === 429) interval += 5000;
-      if (status === 403 || status === 404 || status === 429 || status >= 500) return null;
-      if (status === 400) return FAILED;
+    http.send(DEVICE + 'token', {
+      json: {device_auth_id: deviceId, user_code: code},
+      onStatus(status) {
+        if (status === 429) interval += 5000;
+        if (status === 403 || status === 404 || status === 429 || status >= 500) return null;
+        if (status === 400) return FAILED;
+      }
     }).then(grant => {
       if (http.closed) return;
       if (grant === null) return schedule();
@@ -78,7 +78,7 @@ function begin() {
     });
   }
 
-  http.send(DEVICE + 'usercode', {}, {client_id: CLIENT_ID}).then(info => {
+  http.send(DEVICE + 'usercode', {json: {client_id: CLIENT_ID}}).then(info => {
     if (http.closed) return;
     if (!info || !validToken(info.device_auth_id) || !validToken(info.user_code) ||
         !/^[A-Za-z0-9-]{4,32}$/.test(info.user_code)) throw 'No code received';

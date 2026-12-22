@@ -2,8 +2,6 @@ const FIELD = '\x1f';
 const CHOICE = '\x1e';
 
 function format(message) {
-  // Earlier builds cached the encoded watch text.
-  if (message.drawn !== undefined) return message.drawn;
   let text = message.text;
   if (message.rows) {
     const lines = new Map();

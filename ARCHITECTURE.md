@@ -34,7 +34,7 @@ Settings starts a Codex device login. The page shows the one-time code and opens
 
 An approval can be exchanged only once. The new client then checks the primary Dot, its profile and its room. It repeats a failed check until it passes or the user cancels, doubling the wait up to 30 seconds. Rejected credentials end the sign-in.
 
-Save credentials only after these checks. Write both tokens together, because renewing can replace both. Concurrent requests share one renewal. **Disconnect** deletes both tokens and asks OpenAI to revoke the refresh token, without waiting for an answer. Sign-ins pasted into 0.2.0 or earlier keep their own renewal until disconnected.
+Save credentials only after these checks. Write both tokens together, because renewing can replace both. Concurrent requests share one renewal. **Disconnect** deletes both tokens and asks OpenAI to revoke the refresh token, without waiting for an answer. Sign-ins pasted into 0.2.0 or earlier are deleted on opening, and need a new code.
 
 ## One timeline per room
 

@@ -1,6 +1,7 @@
 #include "eyes.h"
 
 #include "metrics.h"
+#include "util.h"
 
 #define EYE_RADIUS 10
 #define EYE_SPACING 24
@@ -69,8 +70,7 @@ static void prv_draw(Layer* layer, GContext* ctx) {
 void eyes_set(EyesMood mood, int16_t y) {
   layer_set_frame(s_layer, GRect(MARGIN - 1, y, EYES_WIDTH, EYES_HEIGHT));
   if (mood == s_mood) return;
-  if (s_timer) app_timer_cancel(s_timer);
-  s_timer = NULL;
+  cancel_timer(&s_timer);
   s_mood = mood;
   s_pose = 0;
   layer_set_hidden(s_layer, mood == EyesHidden);
@@ -85,6 +85,6 @@ void eyes_load(Layer* parent) {
 }
 
 void eyes_unload(void) {
-  if (s_timer) app_timer_cancel(s_timer);
+  cancel_timer(&s_timer);
   layer_destroy(s_layer);
 }

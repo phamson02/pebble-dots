@@ -3,6 +3,7 @@
 #include "recorder.h"
 #include "sound.h"
 #include "theme.h"
+#include "util.h"
 #include "voice.h"
 
 #define GLANCE_SIZE 64
@@ -54,8 +55,7 @@ static void prv_recording_sent(void) { prv_send_question(NULL); }
 
 static void prv_send_recording(void) {
   if (!voice_send()) return;
-  if (s_retry_timer) app_timer_cancel(s_retry_timer);
-  s_retry_timer = NULL;
+  cancel_timer(&s_retry_timer);
   s_turn++;
   s_question[0] = '\0';
   s_reply_to = 0;
@@ -244,7 +244,7 @@ static void prv_init(void) {
 
 static void prv_deinit(void) {
   app_glance_reload(prv_update_glance, NULL);
-  if (s_retry_timer) app_timer_cancel(s_retry_timer);
+  cancel_timer(&s_retry_timer);
   voice_close();
   window_destroy(s_window);
 }
