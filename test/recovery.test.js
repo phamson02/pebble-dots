@@ -73,6 +73,20 @@ test('a watch refresh checks the pending reply without a live signal, poll timer
   assert.equal(c.calls.filter(req => req.method === 'POST').length, 1);
 });
 
+test('only the iOS companion enables watch refresh in its ready packet', async () => {
+  const platforms = [
+    ['PKJS', 1],
+    ['Mozilla/5.0 (Linux; Android) AppleWebKit/537.36', 0],
+    [undefined, 0]
+  ];
+  for (const [userAgent, ios] of platforms) {
+    const c = boot(signedIn(), undefined, false, 'flint', userAgent);
+    await tick();
+    assert.equal(c.packets[0].READY, 1);
+    assert.equal(c.packets[0].IOS, ios);
+  }
+});
+
 test('a quiet chat stays open and a silent request gets one automatic resubscription', async () => {
   const c = await connected();
   assert.ok(![...c.timers.values()].includes(10000));

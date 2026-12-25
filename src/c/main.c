@@ -22,10 +22,11 @@ static int32_t s_reply_to;
 static char s_dot_name[GLANCE_SIZE];
 static int s_tries_left;
 static int s_refreshes_left;
+static bool s_phone_is_ios;
 
 static void prv_send_question(void* context);
 
-// Incoming Bluetooth activity can wake the phone when its own polling timer is paused.
+// Send a message to nudge the iOS app when phone-side polling is paused.
 static void prv_refresh(void* context) {
   s_refresh_timer = NULL;
   if (!chat_waiting() || !s_refreshes_left) return;
@@ -47,7 +48,7 @@ static void prv_send_question(void* context) {
   if (!chat_sending()) return;
   if (!phone_ask(s_turn, s_question, s_reply_to)) {
     prv_retry();
-  } else if (!s_refresh_timer && s_refreshes_left) {
+  } else if (s_phone_is_ios && !s_refresh_timer && s_refreshes_left) {
     s_refresh_timer = app_timer_register(REFRESH_MS, prv_refresh, NULL);
   }
 }
@@ -57,6 +58,13 @@ static void prv_send_failed(void) {
 }
 
 static void prv_history_failed(void) { chat_finish_history(HistoryFailed); }
+
+static void prv_phone_ready(bool is_ios) {
+  s_phone_is_ios = is_ios;
+  if (!is_ios)
+    cancel_timer(&s_refresh_timer);
+  recorder_phone_ready();
+}
 
 static void prv_start_sending(State state) {
   vibes_short_pulse();
@@ -241,7 +249,7 @@ static void prv_init(void) {
   window_stack_push(s_window, false);
 
   phone_open((PhoneHandlers){
-      .ready = recorder_phone_ready,
+      .ready = prv_phone_ready,
       .clear = chat_clear,
       .remove = chat_remove,
       .name = prv_set_dot_name,

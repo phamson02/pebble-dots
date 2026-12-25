@@ -59,7 +59,10 @@ function packets(text, kind, extra) {
 module.exports = {
   History,
   checkTranscript,
-  ready() { return enqueue([{READY: 1}]); },
+  ready() {
+    const isIOS = typeof navigator !== 'undefined' && navigator.userAgent === 'PKJS';
+    return enqueue([{READY: 1, IOS: Number(isIOS)}]);
+  },
   remove(number) { return enqueue([{REMOVE: number}]); },
   clear() { return enqueue([{CLEAR: 1}]); },
   transcript(turn, text) { return enqueue([{TURN: turn, QUESTION: text}]); },

@@ -4,7 +4,7 @@
 #include "watch.h"
 
 typedef struct {
-  void (*ready)(void);
+  void (*ready)(bool is_ios);
   void (*clear)(void);
   void (*remove)(int32_t number);
   void (*name)(const char* name);
