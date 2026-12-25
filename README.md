@@ -1,6 +1,6 @@
 # Dots for Pebble
 
-Talk to your ChatGPT Dot from a Pebble Time 2, Pebble Round 2 or Pebble 2 Duo and read the reply on your wrist. Dots runs on your watch and Android phone, with no extra server.
+Talk to your ChatGPT Dot from a Pebble Time 2, Pebble Round 2 or Pebble 2 Duo and read the reply on your wrist. Dots runs on your watch and phone, with no extra server.
 
 **Pebble Time 2**
 
