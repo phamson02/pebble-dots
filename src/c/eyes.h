@@ -8,8 +8,9 @@
 typedef enum {
   EyesHidden = 0,
   EyesCalm,
+  EyesAside,
 } EyesMood;
 
 void eyes_load(Layer* parent);
 void eyes_unload(void);
-void eyes_set(EyesMood mood, int16_t y);
+void eyes_set(EyesMood mood, GPoint origin);

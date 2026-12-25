@@ -5,6 +5,7 @@
 #include "theme.h"
 #include "volume.h"
 
+#ifdef PBL_SPEAKER
 static MessageActions s_actions;
 
 static int32_t prv_option_number(const ActionMenuItem* item) {
@@ -22,12 +23,14 @@ static void prv_full_option(ActionMenu* menu, const ActionMenuItem* item, void* 
 }
 
 static void prv_volume_option(ActionMenu* menu, const ActionMenuItem* item, void* context) {
-  action_menu_set_result_window(menu, volume_create(theme_color()));
+  action_menu_set_result_window(menu, volume_create());
 }
 
 static void prv_options_closed(ActionMenu* menu, const ActionMenuItem* item, void* context) {
   action_menu_hierarchy_destroy(action_menu_get_root_level(menu), NULL, NULL);
 }
+
+bool actions_found(const Message* message) { return true; }
 
 void actions_open(const Message* message, MessageActions actions) {
   s_actions = actions;
@@ -46,8 +49,17 @@ void actions_open(const Message* message, MessageActions actions) {
   action_menu_level_add_action(options, volume, prv_volume_option, NULL);
   action_menu_open(&(ActionMenuConfig){
       .root_level = options,
-      .colors = {.background = theme_color(), .foreground = GColorBlack},
+      .colors = {.background = theme_color(), .foreground = theme_ink()},
       .align = ActionMenuAlignCenter,
       .did_close = prv_options_closed,
   });
 }
+#else
+// Without a speaker, a message can only be shown in full.
+bool actions_found(const Message* message) { return message->cut; }
+
+void actions_open(const Message* message, MessageActions actions) {
+  Window* reader = reader_create(message->text, render_font(true));
+  if (reader) window_stack_push(reader, true);
+}
+#endif

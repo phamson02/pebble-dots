@@ -1,8 +1,7 @@
 #pragma once
 
 #include "chat_types.h"
-
-#define QUESTION_SIZE 4096
+#include "watch.h"
 
 typedef struct {
   void (*ready)(void);

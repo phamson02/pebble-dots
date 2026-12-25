@@ -2,17 +2,15 @@
 
 #include "actions.h"
 #include "card.h"
+#include "chat_nav.h"
 #include "eyes.h"
+#include "flow.h"
 #include "metrics.h"
-#include "render.h"
 #include "util.h"
 #include "voice.h"
 
-#define TAP_DISTANCE 10
 #define MIN_VISIBLE 12
 #define FRAME_MS 80
-
-#define MAX_MESSAGES 80
 #define HEIGHT_LIMIT 24000
 #define ERROR_SIZE 96
 #define TRANSCRIBE_LIMIT_MS (90 * 1000)
@@ -20,30 +18,23 @@
 #define ANSWER_LIMIT_MS (6 * 60 * 1000)
 #define HISTORY_LIMIT_MS (60 * 1000)
 #define SAME_REPLY_S 15
+// Menus and the full-text reader need memory too.
+#define HEAP_RESERVE 4096
 
-static ChatLayout s_layout;
+static Chat s_chat;
 static ChatHandlers s_handlers;
-static ScrollLayer* s_scroll_layer;
+static Layer* s_clip_layer;
 static Layer* s_content_layer;
 static Layer* s_button_layer;
 static GBitmap* s_picture;
 static AppTimer* s_frame_timer;
 static AppTimer* s_limit_timer;
 static AppTimer* s_history_timer;
-
-static Message s_messages[MAX_MESSAGES];
-static int s_count;
-static int s_picked = -1;
-static int s_choice = -1;
 static time_t s_last_reply;
-static GPoint s_touched;
-static int16_t s_scroll_target;
 static bool s_appeared;
-static bool s_loaded;
 static bool s_collapsed;
 static bool s_loading;
 static bool s_more;
-static bool s_history_failed;
 static bool s_needs_setup;
 static bool s_history_full;
 static State s_state;
@@ -68,50 +59,53 @@ static bool prv_dots_shown(void) {
 bool chat_needs_setup(void) { return s_needs_setup; }
 
 static bool prv_receipt_shown(void) {
-  return chat_waiting() && s_state != StateTranscribing && s_count && s_messages[s_count - 1].mine;
+  return chat_waiting() && s_state != StateTranscribing && s_chat.count &&
+         s_chat.messages[s_chat.count - 1].mine;
 }
 
-static GSize prv_view_size(void) {
-  return layer_get_frame(scroll_layer_get_layer(s_scroll_layer)).size;
-}
-
-static int16_t prv_top(void) { return -scroll_layer_get_content_offset(s_scroll_layer).y; }
+static GRect prv_port(void) { return voice_port(scroll_view(&s_chat.scroll)); }
 
 static bool prv_create_message(Message* message, bool mine, const char* text, int32_t number,
                                time_t time) {
-  char* copy = malloc(strlen(text) + 1);
+  const size_t size = strlen(text) + 1;
+  char* copy = heap_bytes_free() > size + HEAP_RESERVE ? malloc(size) : NULL;
   if (!copy) return false;
-  *message = render_measure(mine, text, number, prv_view_size().w);
+  *message = render_measure(mine, text, number);
   message->text = strcpy(copy, text);
   message->time = time;
   return true;
 }
 
 static bool prv_fits(const Message* message) {
-  return s_count < MAX_MESSAGES && s_layout.full_height + message->full_height + GAP <= HEIGHT_LIMIT;
+  return s_chat.count < MAX_MESSAGES &&
+         s_chat.layout.full_height + message->full_height + GAP <= HEIGHT_LIMIT;
 }
 
-// Select acts on the Dot's messages. Item s_count is "New message", shown only while picked.
-static bool prv_selectable(int i) { return i == s_count ? s_layout.new_shown : !s_messages[i].mine; }
+// Select acts on the Dot's messages and the draft.
+bool chat_selectable(int i) {
+  return i == DRAFT ? s_chat.layout.new_shown : i >= 0 && !s_chat.messages[i].mine;
+}
 
-static GRect prv_item_box(int i) { return i == s_count ? s_layout.new_box : s_messages[i].box; }
+GRect chat_item_box(int i) { return i == DRAFT ? s_chat.layout.draft_box : s_chat.messages[i].box; }
 
-static bool prv_visible_at(GRect box, int16_t top) {
+// On screen once the chat rests, so a message still scrolling into view counts.
+static bool prv_box_visible(GRect box) {
+  const GRect port = prv_port();
+  const int16_t top = scroll_rest(&s_chat.scroll) + port.origin.y;
   return box.origin.y + box.size.h >= top + MIN_VISIBLE &&
-         box.origin.y + MIN_VISIBLE <= top + prv_view_size().h;
+         box.origin.y + MIN_VISIBLE <= top + port.size.h;
 }
 
-static bool prv_box_visible(GRect box) { return prv_visible_at(box, prv_top()); }
-
-static bool prv_visible(int i) { return prv_box_visible(prv_item_box(i)); }
+bool chat_visible(int i) { return prv_box_visible(chat_item_box(i)); }
 
 // The item picked last, or else the nearest message on screen.
-static int prv_selected(void) {
-  if (s_picked >= 0 && prv_selectable(s_picked) && prv_visible(s_picked)) return s_picked;
-  const bool above = s_picked >= 0 && prv_item_box(s_picked).origin.y < prv_top();
-  int selected = -1;
-  for (int i = 0; i < s_count; i++) {
-    if (s_messages[i].mine || !prv_visible(i)) continue;
+int chat_selected(void) {
+  if (chat_selectable(s_chat.picked) && chat_visible(s_chat.picked)) return s_chat.picked;
+  const bool above =
+      s_chat.picked >= 0 && chat_item_box(s_chat.picked).origin.y < scroll_rest(&s_chat.scroll);
+  int selected = NONE;
+  for (int i = 0; i < s_chat.count; i++) {
+    if (s_chat.messages[i].mine || !chat_visible(i)) continue;
     selected = i;
     if (above) break;
   }
@@ -120,42 +114,48 @@ static int prv_selected(void) {
 
 static void prv_update_button(void) {
   layer_set_hidden(s_button_layer,
-                   voice_open() || (s_state != StateFailed && prv_selected() < 0));
+                   voice_open() || (s_state != StateFailed && chat_selected() == NONE));
 }
 
-static bool prv_can_talk(void) {
-  return s_loaded && !s_needs_setup && !voice_open() && !chat_sending() && s_state != StateFailed;
+bool chat_can_talk(void) {
+  return s_chat.loaded && !s_needs_setup && !voice_open() && !chat_sending() &&
+         s_state != StateFailed;
 }
 
 static int prv_choice_count(int i) {
-  return i >= 0 && i < s_count && s_messages[i].card && prv_can_talk()
-             ? card_choice_count(s_messages[i].text)
+  return i >= 0 && s_chat.messages[i].card && chat_can_talk()
+             ? card_choice_count(s_chat.messages[i].text)
              : 0;
 }
 
-static GRect prv_choice_box(int i, int choice) {
-  return card_choice_box(s_messages[i].text, render_font(true), s_messages[i].box, choice);
+GRect chat_choice_box(int i, int choice) {
+  const Message* message = &s_chat.messages[i];
+  return card_choice_box(page_at(message->home), message->text, render_font(true),
+                         message->box.origin.y, choice);
 }
 
-// The suggested reply picked in the selected message. One scrolled off screen can't be sent,
-// but one still scrolling into view can.
-static int prv_choice(void) {
-  if (s_choice < 0 || prv_selected() != s_picked || s_choice >= prv_choice_count(s_picked)) return -1;
-  const GRect box = prv_choice_box(s_picked, s_choice);
-  const bool arriving = s_scroll_target && prv_visible_at(box, s_scroll_target);
-  return arriving || prv_box_visible(box) ? s_choice : -1;
+// The suggested reply picked in the selected message. One scrolled off screen can't be sent.
+int chat_choice(void) {
+  if (s_chat.choice < 0 || chat_selected() != s_chat.picked ||
+      s_chat.choice >= prv_choice_count(s_chat.picked)) {
+    return NONE;
+  }
+  return prv_box_visible(chat_choice_box(s_chat.picked, s_chat.choice)) ? s_chat.choice : NONE;
 }
+
+static bool prv_drafting(void) { return voice_open() && s_chat.count; }
 
 static EyesMood prv_mood(void) {
-  const bool answered = s_loaded && !s_needs_setup && s_state == StateIdle && s_count &&
-                        !s_messages[s_count - 1].mine;
-  return answered ? EyesCalm : EyesHidden;
+  const bool answered = s_chat.loaded && !s_needs_setup && s_state == StateIdle && s_chat.count &&
+                        !s_chat.messages[s_chat.count - 1].mine;
+  const bool writing = voice_open() || (s_chat.picked == DRAFT && chat_can_talk());
+  return !answered ? EyesHidden : writing ? EyesAside : EyesCalm;
 }
 
 static bool prv_animating(void) {
-  const int16_t end = s_layout.end_y - prv_top();
+  const int16_t end = s_chat.layout.end_y - scroll_rest(&s_chat.scroll);
   return s_appeared && (prv_dots_shown() || s_state == StatePolling) && end > -TYPING_HEIGHT &&
-         end < prv_view_size().h + RECEIPT_HEIGHT;
+         end < scroll_view(&s_chat.scroll).h + RECEIPT_HEIGHT;
 }
 
 static void prv_animate(void* context) {
@@ -170,177 +170,220 @@ static void prv_start_animation(void) {
   if (!s_frame_timer) prv_animate(NULL);
 }
 
-static ChatView prv_view(void) {
-  return (ChatView){
-      .size = prv_view_size(),
+// An app has only 2 KB of stack on Pebble 2 Duo, and the watch needs most of it to draw text. So
+// the view stays out of the stack, and each call fills the same one again.
+static ChatView* prv_view(void) {
+  static ChatView view;
+  view = (ChatView){
+      .size = scroll_view(&s_chat.scroll),
+      .port = prv_port(),
       .state = s_state,
       .error = s_error,
       .emoji = s_emoji,
       .picture = s_picture,
       .frame = s_frame,
-      .top = prv_top(),
+      .top = scroll_top(&s_chat.scroll),
+      .rest = scroll_rest(&s_chat.scroll),
       .more = s_more,
       .loading = s_loading,
-      .history_failed = s_history_failed,
+      .history_failed = s_chat.history_failed,
       .needs_setup = s_needs_setup,
-      .loaded = s_loaded,
+      .loaded = s_chat.loaded,
       .collapsed = s_collapsed,
       .receipt = prv_receipt_shown(),
       .dots = prv_dots_shown(),
       .eyes = prv_mood() != EyesHidden,
-      .new_message = prv_can_talk() && s_picked == s_count,
+      .new_message = chat_can_talk() && s_chat.picked == DRAFT,
+      .listening = prv_drafting(),
   };
+  return &view;
+}
+
+static void prv_place_eyes(void) {
+  eyes_set(prv_mood(), render_eyes_origin(&s_chat.layout, prv_view()));
 }
 
 static void prv_draw_content(Layer* layer, GContext* ctx) {
-  ChatView view = prv_view();
-  view.selected = voice_open() ? -1 : prv_selected();
-  view.choice = prv_choice();
-  render_chat(ctx, &s_layout, s_messages, s_count, &view);
+  ChatView* view = prv_view();
+  view->selected = voice_open() ? NONE : chat_selected();
+  view->choice = chat_choice();
+  render_chat(ctx, &s_chat.layout, s_chat.messages, s_chat.count, view);
+  // They follow the edge of a round screen while it slides.
+  prv_place_eyes();
 }
 
-static void prv_layout(void) {
-  const ChatView view = prv_view();
-  const GSize window = view.size;
-  render_layout(&s_layout, s_messages, s_count, &view);
-  layer_set_frame(s_content_layer, GRect(0, 0, window.w, s_layout.height));
-  scroll_layer_set_content_size(s_scroll_layer, GSize(window.w, s_layout.height));
-  layer_mark_dirty(s_content_layer);
-  eyes_set(prv_mood(), s_layout.eyes_y);
+static void prv_clip(void) {
+  const int16_t top = prv_port().origin.y;
+  layer_set_frame(s_clip_layer, GRect(0, top, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT - top));
+  layer_set_bounds(s_clip_layer, GRect(0, -top, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT));
+}
+
+// Everything that depends on where the screen rests.
+void chat_rested(void) {
+  prv_place_eyes();
   prv_update_button();
+  layer_mark_dirty(s_content_layer);
+}
+
+void chat_moved(void) {
+  chat_rested();
   prv_start_animation();
 }
 
-static void prv_layout_in_place(int anchor) {
-  const int16_t top = prv_top();
-  const int16_t before = anchor < s_count ? s_messages[anchor].box.origin.y : 0;
-
-  prv_layout();
-  if (anchor < s_count && s_messages[anchor].box.origin.y != before) {
-    const int16_t moved = s_messages[anchor].box.origin.y - before;
-    s_scroll_target = top + moved;
-    scroll_layer_set_content_offset(s_scroll_layer, GPoint(0, -s_scroll_target), false);
+// The message that has to stay still on screen when the others change size.
+static int prv_anchor(void) {
+  int anchor = NONE;
+  for (int i = 0; i < s_chat.count; i++) {
+    const GRect box = s_chat.messages[i].box;
+    if (box.origin.y == UNPLACED) continue;
+    anchor = i;
+    if (box.origin.y + box.size.h > scroll_top(&s_chat.scroll)) break;
   }
+  return anchor;
 }
 
-static int prv_first_visible(void) {
-  int i = 0;
-  while (i < s_count && s_messages[i].box.origin.y + s_messages[i].box.size.h <= prv_top()) i++;
-  return i;
+// Call this after any change. Messages remember where they were, so what you read stays in place.
+// How far the layout moved what is on screen.
+static int16_t prv_shift(Message* anchor, GRect old, int16_t top) {
+  const GRect box = anchor->box;
+  int16_t shift = box.origin.y - old.origin.y;
+  // The start of a reply that got shorter is off the screen, so its end stays where it was.
+  if (old.origin.y < top && box.size.h < old.size.h) {
+    const int16_t shorter = old.size.h - box.size.h;
+    shift -= shorter;
+    if (anchor->left != NOT_SHOWN) anchor->left -= shorter;
+  }
+  return shift;
+}
+
+void chat_layout(void) {
+  ChatView* view = prv_view();
+  const int anchor = prv_anchor();
+  const GRect old = anchor == NONE ? GRectZero : s_chat.messages[anchor].box;
+
+  view->selected = voice_open() ? NONE : chat_selected();
+  render_remember(s_chat.messages, s_chat.count, view);
+  render_layout(&s_chat.layout, s_chat.messages, s_chat.count, view);
+  layer_set_frame(s_content_layer, GRect(0, 0, view->size.w, s_chat.layout.height));
+  scroll_resize(&s_chat.scroll, s_chat.layout.height);
+  scroll_shift(&s_chat.scroll,
+               anchor == NONE ? 0 : prv_shift(&s_chat.messages[anchor], old, view->top));
+  nav_layout_changed();
+  prv_clip();
+  chat_rested();
+  prv_start_animation();
 }
 
 static int prv_find(int32_t number) {
-  for (int i = s_count - 1; i >= 0 && number; i--) {
-    if (s_messages[i].number == number) return i;
+  for (int i = s_chat.count - 1; i >= 0 && number; i--) {
+    if (s_chat.messages[i].number == number) return i;
   }
   return -1;
 }
 
 static bool prv_replace_message(int i, const char* text) {
-  Message* old = &s_messages[i];
+  Message* old = &s_chat.messages[i];
   Message message;
   if (!prv_create_message(&message, old->mine, text, old->number, old->time)) return false;
-  message.box = old->box;
+  // The next layout sizes replies, but not questions.
+  message.box.origin = old->box.origin;
+  if (!old->mine) message.box.size = old->box.size;
   free(old->text);
   *old = message;
-  if (i == s_picked) s_choice = -1;
+  if (i == s_chat.picked) s_chat.choice = NONE;
   return true;
 }
 
 static const char* prv_message_text(int32_t number) {
   const int index = prv_find(number);
-  return index < 0 ? NULL : s_messages[index].text;
+  return index < 0 ? NULL : s_chat.messages[index].text;
 }
 
 static void prv_send_choice(int i, int choice) {
-  const int32_t number = s_messages[i].number;
-  char* text = card_choice_text(s_messages[i].text, choice);
+  const int32_t number = s_chat.messages[i].number;
+  char* text = card_choice_text(s_chat.messages[i].text, choice);
   if (!text) return;
-  card_remove_choices(s_messages[i].text);
-  prv_replace_message(i, s_messages[i].text);
+  card_remove_choices(s_chat.messages[i].text);
+  prv_replace_message(i, s_chat.messages[i].text);
   s_handlers.reply(text, number);
   free(text);
 }
 
 void chat_open_selected(void) {
-  const int selected = prv_selected();
-  if (selected < 0) return;
-  if (selected == s_count) {
+  const int selected = chat_selected();
+  if (selected == NONE) return;
+  const int choice = chat_choice();
+  if (choice >= 0) {
+    prv_send_choice(selected, choice);
+  } else if (selected == DRAFT || !actions_found(&s_chat.messages[selected])) {
+    s_handlers.listen(NULL, NULL);
+  } else {
+    actions_open(&s_chat.messages[selected], (MessageActions){
+        .text = prv_message_text,
+        .read_aloud = s_handlers.read_aloud,
+    });
+  }
+}
+
+static bool prv_contains(GRect box, int16_t y) {
+  return y >= box.origin.y && y < box.origin.y + box.size.h;
+}
+
+static void prv_tapped(GPoint point) {
+  if (voice_open()) {
+    const GRect port = prv_port();
+    if (point.y >= port.origin.y + port.size.h) s_handlers.select(NULL, NULL);
+    return;
+  }
+  const int16_t y = point.y + scroll_top(&s_chat.scroll);
+  if (chat_selectable(DRAFT) && prv_contains(s_chat.layout.draft_box, y)) {
     s_handlers.listen(NULL, NULL);
     return;
   }
-  const int choice = prv_choice();
-  if (choice >= 0) {
-    prv_send_choice(selected, choice);
-    return;
-  }
-  actions_open(&s_messages[selected], (MessageActions){
-      .text = prv_message_text,
-      .read_aloud = s_handlers.read_aloud,
-  });
-}
-
-static void prv_touch(const TouchEvent* event, void* context) {
-  if (event->type == TouchEvent_Touchdown) {
-    s_touched = GPoint(event->x, event->y);
-    s_scroll_target = 0;
-  }
-  if (event->type != TouchEvent_Liftoff || abs(event->x - s_touched.x) > TAP_DISTANCE ||
-      abs(event->y - s_touched.y) > TAP_DISTANCE) {
-    return;
-  }
-  if (voice_open()) {
-    if (event->y >= prv_view_size().h) s_handlers.select(NULL, NULL);
-    return;
-  }
-  const GPoint point = GPoint(prv_view_size().w / 2, event->y + prv_top());
-  for (int i = 0; i <= s_count; i++) {
-    const GRect box = prv_item_box(i);
-    if (prv_selectable(i) && grect_contains_point(&box, &point)) {
-      s_picked = i;
-      s_choice = -1;
-      for (int choice = prv_choice_count(i) - 1; choice >= 0; choice--) {
-        const GRect choice_box = prv_choice_box(i, choice);
-        if (grect_contains_point(&choice_box, &point)) {
-          prv_send_choice(i, choice);
-          return;
-        }
+  for (int i = 0; i < s_chat.count; i++) {
+    if (!chat_selectable(i) || !prv_contains(s_chat.messages[i].box, y)) continue;
+    s_chat.picked = i;
+    s_chat.choice = NONE;
+    for (int choice = prv_choice_count(i) - 1; choice >= 0; choice--) {
+      if (prv_contains(chat_choice_box(i, choice), y)) {
+        prv_send_choice(i, choice);
+        return;
       }
-      layer_mark_dirty(s_content_layer);
-      chat_open_selected();
-      return;
     }
+    chat_rested();
+    if (actions_found(&s_chat.messages[i])) chat_open_selected();
+    return;
   }
 }
 
 void chat_appear(Window* window) {
   s_appeared = true;
-  touch_service_subscribe(prv_touch, NULL);
+  scroll_appear(&s_chat.scroll);
   prv_start_animation();
 }
 
 void chat_disappear(Window* window) {
   s_appeared = false;
-  touch_service_unsubscribe();
+  scroll_disappear(&s_chat.scroll);
 }
 
-static void prv_scroll_to(int16_t y, bool animated) {
-  const int16_t bottom = s_layout.height - prv_view_size().h;
-  y = MAX(0, MIN(y, bottom));
-  s_scroll_target = y;
-  scroll_layer_set_content_offset(s_scroll_layer, GPoint(0, -y), animated);
+void chat_pick(int item) {
+  s_chat.picked = item;
+  s_chat.choice = NONE;
+  if (item == DRAFT) s_collapsed = true;
+  chat_layout();
 }
 
 void chat_collapse(void) {
   s_collapsed = true;
-  prv_layout();
-  prv_scroll_to(s_layout.bottom_y - prv_view_size().h, true);
+  chat_layout();
+  nav_go(NavEnd);
 }
 
-static void prv_scroll_to_newest(void) {
-  const int16_t view = prv_view_size().h;
-  const int16_t newest = s_messages[s_count - 1].box.origin.y;
-  prv_scroll_to(MAX(s_layout.latest_y, MIN(newest - view / 3, s_layout.end_y - view)), true);
+void chat_refresh(void) { chat_layout(); }
+
+bool chat_at_end(void) {
+  return scroll_rest(&s_chat.scroll) + scroll_view(&s_chat.scroll).h >= s_chat.layout.end_y;
 }
 
 static void prv_give_up(void* context) {
@@ -349,7 +392,7 @@ static void prv_give_up(void* context) {
 }
 
 void chat_set_state(State state) {
-  const bool at_end = MAX(prv_top(), s_scroll_target) + prv_view_size().h >= s_layout.end_y;
+  const bool at_end = chat_at_end();
   s_state = state;
   cancel_timer(&s_limit_timer);
   if (chat_waiting()) {
@@ -358,11 +401,11 @@ void chat_set_state(State state) {
                                                       : ANSWER_LIMIT_MS;
     s_limit_timer = app_timer_register(limit, prv_give_up, NULL);
   }
-  prv_layout_in_place(prv_first_visible());
-  if (state == StateSending && s_count) prv_scroll_to_newest();
+  chat_layout();
+  if (state == StateSending && s_chat.count) nav_go(NavSent);
   if (prv_dots_shown() && (at_end || state == StateTranscribing) &&
-      s_layout.bottom_y > prv_top() + prv_view_size().h) {
-    prv_scroll_to(s_layout.bottom_y - prv_view_size().h, true);
+      !nav_reaches(s_chat.layout.bottom_y)) {
+    nav_go(NavEnd);
   }
 }
 
@@ -371,70 +414,95 @@ void chat_set_emoji(const char* emoji) {
   layer_mark_dirty(s_content_layer);
 }
 
+// Loaded only for the setup screen, to leave the memory to the messages.
+static void prv_show_picture(bool show) {
+  if (show && !s_picture) s_picture = gbitmap_create_with_resource(RESOURCE_ID_DOTS);
+  if (!show && s_picture) {
+    gbitmap_destroy(s_picture);
+    s_picture = NULL;
+  }
+}
+
 void chat_set_needs_setup(bool needs_setup) {
   s_needs_setup = needs_setup;
-  prv_layout();
+  prv_show_picture(needs_setup);
+  chat_layout();
 }
 
 void chat_fail(const char* error) {
   snprintf(s_error, sizeof(s_error), "%s.\nPress Select to try again.", error);
   chat_set_state(StateFailed);
-  prv_scroll_to(s_layout.height - prv_view_size().h, true);
+  nav_go(NavBottom);
+}
+
+// Everything that points at a message moves along with it.
+static void prv_shift_items(int index, int by) {
+  if (s_chat.picked >= index) s_chat.picked += by;
+  nav_items_shifted(index, by);
+}
+
+static void prv_insert(int index, Message message) {
+  memmove(s_chat.messages + index + 1, s_chat.messages + index,
+          (s_chat.count - index) * sizeof(Message));
+  s_chat.messages[index] = message;
+  s_chat.count++;
+  prv_shift_items(index, 1);
 }
 
 static void prv_remove(int index) {
-  free(s_messages[index].text);
-  s_count--;
-  if (s_picked == index) s_picked = -1;
-  if (s_picked > index) s_picked--;
-  memmove(s_messages + index, s_messages + index + 1, (s_count - index) * sizeof(Message));
+  free(s_chat.messages[index].text);
+  s_chat.count--;
+  memmove(s_chat.messages + index, s_chat.messages + index + 1,
+          (s_chat.count - index) * sizeof(Message));
+  if (s_chat.picked == index) s_chat.picked = NONE;
+  prv_shift_items(index + 1, -1);
 }
 
 void chat_remove(int32_t number) {
   const int index = prv_find(number);
   if (index < 0) return;
-  const int anchor = prv_first_visible();
   prv_remove(index);
-  prv_layout_in_place(anchor - (index < anchor));
+  chat_layout();
 }
 
 static void prv_remove_oldest(void) {
   prv_remove(0);
   s_more = false;
   s_history_full = true;
-  prv_layout();
+  chat_layout();
 }
 
 static bool prv_add_message(bool mine, const char* text, int32_t number, time_t time) {
   Message message;
   while (!prv_create_message(&message, mine, text, number, time)) {
-    if (!s_count) return false;
+    if (!s_chat.count) return false;
     prv_remove_oldest();
   }
-  while (s_count && !prv_fits(&message)) prv_remove_oldest();
-  s_messages[s_count++] = message;
+  while (s_chat.count && !prv_fits(&message)) prv_remove_oldest();
+  prv_insert(s_chat.count, message);
+  if (s_chat.picked == DRAFT) s_chat.picked = NONE;
   return true;
 }
 
 void chat_clear(void) {
-  while (s_count) {
-    free(s_messages[--s_count].text);
+  while (s_chat.count) {
+    free(s_chat.messages[--s_chat.count].text);
   }
-  s_picked = -1;
-  s_loaded = s_more = s_history_full = false;
-  prv_layout();
+  s_chat.picked = NONE;
+  nav_reset();
+  s_chat.loaded = s_more = s_history_full = false;
+  chat_layout();
 }
 
 void chat_show_history(bool mine, const char* text, int32_t number, time_t time, int32_t after) {
   const int old = prv_find(number);
-  const int anchor = prv_first_visible();
   if (old >= 0) {
-    if (prv_replace_message(old, text)) prv_layout_in_place(anchor);
+    if (prv_replace_message(old, text)) chat_layout();
     return;
   }
   if (s_history_full) return;
   const int index = prv_find(after) + 1;
-  const bool follow = s_loaded && index == s_count && prv_top() + prv_view_size().h >= s_layout.end_y;
+  const bool follow = s_chat.loaded && index == s_chat.count && chat_at_end();
   Message message;
   const bool created = prv_create_message(&message, mine, text, number, time);
   if (!created || !prv_fits(&message)) {
@@ -442,12 +510,9 @@ void chat_show_history(bool mine, const char* text, int32_t number, time_t time,
     s_history_full = true;
     return;
   }
-  memmove(s_messages + index + 1, s_messages + index, (s_count - index) * sizeof(Message));
-  s_messages[index] = message;
-  s_count++;
-  if (s_picked >= index) s_picked++;
-  prv_layout_in_place(anchor + (index <= anchor));
-  if (follow) prv_scroll_to_newest();
+  prv_insert(index, message);
+  chat_layout();
+  if (follow) nav_go(NavNewest);
 }
 
 bool chat_add_question(const char* text, int32_t turn) {
@@ -457,7 +522,7 @@ bool chat_add_question(const char* text, int32_t turn) {
 static void prv_history_timeout(void* context) {
   s_history_timer = NULL;
   s_loading = false;
-  s_history_failed = true;
+  s_chat.history_failed = true;
   layer_mark_dirty(s_content_layer);
 }
 
@@ -469,28 +534,22 @@ static void prv_end_loading(void) {
 
 void chat_finish_history(HistoryStatus status) {
   prv_end_loading();
-  s_history_failed = status == HistoryFailed;
-  s_more = (status == HistoryMore || s_history_failed) && !s_history_full && s_count < MAX_MESSAGES;
-  const bool opening = !s_loaded;
-  s_loaded = true;
-  prv_layout_in_place(0);
-  if (opening) prv_scroll_to(s_layout.latest_y, false);
+  s_chat.history_failed = status == HistoryFailed;
+  s_more = (status == HistoryMore || s_chat.history_failed) && !s_history_full &&
+           s_chat.count < MAX_MESSAGES;
+  const bool opening = !s_chat.loaded;
+  if (opening) nav_opening();
+  s_chat.loaded = true;
+  chat_layout();
+  if (opening) nav_opened();
 }
 
-static void prv_load_older(void) {
-  if ((!s_more && s_loaded) || s_loading || s_history_full) return;
+void chat_load_older(void) {
+  if ((!s_more && s_chat.loaded) || s_loading || s_history_full) return;
   s_loading = s_handlers.older();
   if (s_loading) {
     s_history_timer = app_timer_register(HISTORY_LIMIT_MS, prv_history_timeout, NULL);
     layer_mark_dirty(s_content_layer);
-  }
-}
-
-static void prv_scrolled(ScrollLayer* scroll_layer, void* context) {
-  prv_update_button();
-  prv_start_animation();
-  if (s_loaded && !s_history_failed && prv_top() <= 0) {
-    prv_load_older();
   }
 }
 
@@ -502,8 +561,7 @@ bool chat_show_latest(bool mine, const char* text, int32_t number, time_t sent, 
   const bool answer = first && !mine && current && chat_waiting();
   // Replies can come in several parts, which shouldn't interrupt reading the first.
   const bool more = !mine && !answer && time(NULL) - s_last_reply < SAME_REPLY_S;
-  const bool at_end = prv_top() + prv_view_size().h >= s_layout.end_y;
-  const bool scroll = first && (answer || (prv_top() >= s_layout.latest_y && (!more || at_end)));
+  const bool scroll = first && (answer || chat_at_end() || (!more && nav_at_latest()));
 
   if (!(first ? prv_add_message(mine, text, number, sent) : prv_replace_message(old, text))) {
     chat_fail("Message too large");
@@ -514,14 +572,14 @@ bool chat_show_latest(bool mine, const char* text, int32_t number, time_t sent, 
   if (!mine && current && (first || s_state == StateFollowup)) {
     chat_set_state(StateIdle);
   } else {
-    prv_layout_in_place(prv_first_visible());
+    chat_layout();
   }
   if (scroll) {
     if (!mine) {
-      s_picked = s_count - 1;
-      s_choice = -1;
+      s_chat.picked = s_chat.count - 1;
+      s_chat.choice = NONE;
     }
-    prv_scroll_to_newest();
+    nav_go(NavNewest);
   }
   if (!mine && !quiet) {
     if (first && !more && !quiet_time_is_active()) vibes_short_pulse();
@@ -530,81 +588,25 @@ bool chat_show_latest(bool mine, const char* text, int32_t number, time_t sent, 
   return true;
 }
 
-static int prv_next_item(int step) {
-  const int selected = prv_selected();
-  if (selected < 0) return -1;
-  for (int i = selected + step; i >= 0 && i < s_count; i += step) {
-    if (!s_messages[i].mine) return i;
-  }
-  return -1;
-}
-
 // Down enters a message's suggested replies, and Up leaves them again.
-static int prv_next_choice(int step) {
-  const int selected = prv_selected();
+int chat_next_choice(int step) {
+  const int selected = chat_selected();
   const int count = prv_choice_count(selected);
-  const int current = prv_choice();
-  if (current >= 0) return current + step < count ? current + step : -1;
+  const int current = chat_choice();
+  if (current >= 0) return current + step < count ? current + step : NONE;
   for (int i = 0; step > 0 && i < count; i++) {
-    if (prv_box_visible(prv_choice_box(selected, i))) return i;
+    if (prv_box_visible(chat_choice_box(selected, i))) return i;
   }
-  return -1;
-}
-
-static void prv_pick(int i) {
-  s_picked = i;
-  s_choice = -1;
-  if (i == s_count) s_collapsed = true;
-  prv_layout();
-}
-
-static void prv_reveal(GRect box, bool up) {
-  const int16_t top = prv_top();
-  const int16_t start = box.origin.y - GAP;
-  const int16_t end = box.origin.y + box.size.h + GAP - prv_view_size().h;
-  prv_scroll_to(up ? MIN(top, MAX(start, end)) : MAX(top, MIN(start, end)), true);
+  return NONE;
 }
 
 static void prv_scroll_click(ClickRecognizerRef recognizer, void* context) {
-  const int16_t view = prv_view_size().h;
-  const int16_t page = view - SCROLL_OVERLAP;
-  const int16_t top = prv_top();
-  const bool up = click_recognizer_get_button_id(recognizer) == BUTTON_ID_UP;
-  const int choice = prv_next_choice(up ? -1 : 1);
-  const bool leaving = up && prv_choice() == 0;
-  const int next = leaving ? s_picked : prv_next_item(up ? -1 : 1);
-
-  if (choice >= 0) {
-    prv_pick(prv_selected());
-    s_choice = choice;
-    prv_reveal(prv_choice_box(s_picked, choice), up);
-    return;
-  }
-
-  if (next >= 0 && prv_visible(next)) {
-    GRect box = prv_item_box(next);
-    box.origin.y += TEXT_LIFT;
-    prv_pick(next);
-    prv_reveal(box, up);
-    return;
-  }
-  if (!up && top + view >= s_layout.height && prv_can_talk()) {
-    prv_pick(s_count);
-    prv_scroll_to(s_layout.height, true);
-    return;
-  }
-  if (up && s_layout.new_shown) {
-    prv_pick(next);
-  }
-  if (up && top <= 0) {
-    prv_load_older();
-  }
-  prv_scroll_to(top + (up ? -page : page), true);
+  nav_click(click_recognizer_get_button_id(recognizer) == BUTTON_ID_UP ? -1 : 1);
 }
 
 static void prv_down_hold(ClickRecognizerRef recognizer, void* context) {
-  if (prv_can_talk()) prv_pick(s_count);
-  prv_scroll_to(s_layout.height, true);
+  if (chat_can_talk()) chat_pick(DRAFT);
+  nav_go(NavBottom);
 }
 
 static void prv_click_config(void* context) {
@@ -616,34 +618,23 @@ static void prv_click_config(void* context) {
   window_long_click_subscribe(BUTTON_ID_DOWN, 0, prv_down_hold, NULL);
 }
 
-// The watch's Listening bar covers the bottom of the screen, so the chat gets shorter.
-static void prv_area_changing(GRect area, void* context) {
-  const int16_t top = s_scroll_target ? s_scroll_target : prv_top();
-  const bool at_end = top + prv_view_size().h >= s_layout.end_y;
-  scroll_layer_set_frame(s_scroll_layer, area);
-  prv_layout();
-  prv_scroll_to(at_end ? MAX(top, s_layout.bottom_y - area.size.h) : top, false);
-}
+static void prv_area_changing(GRect area, void* context) { nav_area_changing(area); }
 
 void chat_load(Window* window, ChatHandlers handlers) {
   s_handlers = handlers;
+  s_chat.picked = s_chat.choice = NONE;
   Layer* root = window_get_root_layer(window);
   const GSize size = layer_get_bounds(root).size;
-  render_init(&s_layout, size.w);
+  render_init(&s_chat.layout);
 
-  s_picture = gbitmap_create_with_resource(RESOURCE_ID_DOTS);
-  s_scroll_layer = scroll_layer_create(GRect(0, 0, size.w, size.h));
-  scroll_layer_set_shadow_hidden(s_scroll_layer, true);
-  scroll_layer_set_callbacks(s_scroll_layer, (ScrollLayerCallbacks){
-                                                 .click_config_provider = prv_click_config,
-                                                 .content_offset_changed_handler = prv_scrolled,
-                                             });
-  scroll_layer_set_click_config_onto_window(s_scroll_layer, window);
-  layer_add_child(root, scroll_layer_get_layer(s_scroll_layer));
+  s_clip_layer = layer_create(GRect(0, 0, size.w, size.h));
+  layer_add_child(root, s_clip_layer);
+  nav_load(&s_chat, window, s_clip_layer,
+           (ScrollHandlers){.click_config = prv_click_config, .tapped = prv_tapped});
 
   s_content_layer = layer_create(GRectZero);
   layer_set_update_proc(s_content_layer, prv_draw_content);
-  scroll_layer_add_child(s_scroll_layer, s_content_layer);
+  scroll_set_content(&s_chat.scroll, s_content_layer);
   eyes_load(s_content_layer);
 
   const GRect button = GRect(size.w - BUTTON_VISIBLE, size.h / 2 - BUTTON_RADIUS, BUTTON_VISIBLE,
@@ -651,7 +642,7 @@ void chat_load(Window* window, ChatHandlers handlers) {
   s_button_layer = layer_create(button);
   layer_set_update_proc(s_button_layer, render_button);
   layer_add_child(root, s_button_layer);
-  prv_layout();
+  chat_layout();
   unobstructed_area_service_subscribe(
       (UnobstructedAreaHandlers){.will_change = prv_area_changing}, NULL);
 }
@@ -665,9 +656,10 @@ void chat_unload(Window* window) {
   eyes_unload();
   layer_destroy(s_button_layer);
   layer_destroy(s_content_layer);
-  scroll_layer_destroy(s_scroll_layer);
-  gbitmap_destroy(s_picture);
-  while (s_count) {
-    free(s_messages[--s_count].text);
+  scroll_unload(&s_chat.scroll);
+  layer_destroy(s_clip_layer);
+  prv_show_picture(false);
+  while (s_chat.count) {
+    free(s_chat.messages[--s_chat.count].text);
   }
 }

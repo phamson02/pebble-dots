@@ -2,4 +2,4 @@
 
 #include <pebble.h>
 
-Window* volume_create(GColor highlight);
+Window* volume_create(void);

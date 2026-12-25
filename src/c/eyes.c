@@ -1,6 +1,5 @@
 #include "eyes.h"
 
-#include "metrics.h"
 #include "util.h"
 
 #define EYE_RADIUS 10
@@ -24,9 +23,16 @@ static const Pose CALM[] = {
     {.ms = 150, .shut = true},
 };
 
+// Looks at your next message.
+static const Pose ASIDE[] = {
+    {.ms = 4000, .look = {4, 0}},
+    {.ms = 150, .shut = true},
+};
+
 // A mood repeats its poses. chat.c decides which mood to show.
 static const Mood MOODS[] = {
     [EyesCalm] = {CALM, ARRAY_LENGTH(CALM)},
+    [EyesAside] = {ASIDE, ARRAY_LENGTH(ASIDE)},
 };
 
 static Layer* s_layer;
@@ -67,13 +73,16 @@ static void prv_draw(Layer* layer, GContext* ctx) {
   prv_draw_eye(ctx, GPoint(left.x + EYE_SPACING, left.y), pose);
 }
 
-void eyes_set(EyesMood mood, int16_t y) {
-  layer_set_frame(s_layer, GRect(MARGIN - 1, y, EYES_WIDTH, EYES_HEIGHT));
+void eyes_set(EyesMood mood, GPoint origin) {
+  const GRect frame = GRect(origin.x - 1, origin.y, EYES_WIDTH, EYES_HEIGHT);
+  const GRect old = layer_get_frame(s_layer);
+  if (!grect_equal(&frame, &old)) layer_set_frame(s_layer, frame);
   if (mood == s_mood) return;
   cancel_timer(&s_timer);
   s_mood = mood;
   s_pose = 0;
   layer_set_hidden(s_layer, mood == EyesHidden);
+  layer_mark_dirty(s_layer);
   if (mood != EyesHidden) s_timer = app_timer_register(MOODS[mood].poses[0].ms, prv_next, NULL);
 }
 

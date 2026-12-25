@@ -48,9 +48,15 @@ Only an explicit deletion produces `REMOVE`. Only a verified room switch produce
 
 [phone.c](src/c/phone.c) assembles chunks and calls typed handlers in [main.c](src/c/main.c). The app decides whether an incoming reply belongs to the current turn. A late reply still appears in the chat while a newer question is pending.
 
-[chat.c](src/c/chat.c) owns the message buffer, selection, scrolling and timers. It passes a snapshot of the screen state to [render.c](src/c/render.c). Layout computes the boxes used for drawing and hit testing. Drawing reads those boxes without updating the chat. [card.c](src/c/card.c) measures and paints structured rows and choices, and finds the box of a choice for taps and button presses.
+[chat.c](src/c/chat.c) owns the message buffer, selection and timers. It passes a snapshot of the screen state to [render.c](src/c/render.c). Layout computes the boxes used for drawing and hit testing. Drawing reads those boxes without updating the chat. [card.c](src/c/card.c) measures and paints structured rows and choices, and finds the box of a choice for taps and button presses. [flow.c](src/c/flow.c) fits all of this to the shape of the screen. Its functions take a `Page`: the scroll position where the content was measured, and the one where the screen rests.
 
-[actions.c](src/c/actions.c) opens the menu for a numbered reply. Actions look up the message by number because new history can shift its position while the menu is open. [theme.c](src/c/theme.c) saves the Dot's color. [colors.js](src/pkjs/colors.js) maps ChatGPT's color names to watch and page colors. [eyes.c](src/c/eyes.c) draws the Dot's eyes and runs their timer. [voice.c](src/c/voice.c) handles the listening bar and recording limit. [recorder.c](src/c/recorder.c) records on the watch from the first frame, holds up to four seconds until the phone is ready, and sends numbered packets. [dictation.js](src/pkjs/dictation.js) puts them back together. `DICTATE` follows the last packet, so the phone already has the whole recording. [sound.c](src/c/sound.c) buffers and plays audio. Sound travels both ways in the format of [adpcm.c](src/c/adpcm.c) and [adpcm.js](src/pkjs/adpcm.js), which must match.
+[scroll.c](src/c/scroll.c) owns the scroll position of the chat and of the full-text reader. `scroll_rest` is where the screen rests or is heading, and `scroll_top` is what is on screen during an animation. While a finger scrolls a rectangular screen, both are the real position. Use `scroll_rest` to decide things, and `scroll_top` only to find what a finger touched or what to draw.
+
+[chat_nav.h](src/c/chat_nav.h) is how buttons and fingers move through the chat. [nav_scroll.c](src/c/nav_scroll.c) scrolls a rectangular screen, and [nav_pages.c](src/c/nav_pages.c) turns pages on a round one. Only one of them is compiled in, and chat.c doesn't know which.
+
+A round screen rests only on stops. Layout decides them all: the pages of each reply and long question, and the end of the chat with its draft, dots or error. nav_pages.c remembers a stop, not a position. Buttons and swipes step through the stops, and the screen follows a stop that moves. The chat never follows a finger, because text that fits the circle at rest would be cut off anywhere else. The bar beside a reply belongs to the edge of the screen, so it stays there while pages slide. Each message has a `home`, its first stop. Sizes are measured at home, so lines and heights don't change while the chat scrolls. A message that has no place at the next stop slides away as it was at the last one, which `render_remember` notes before each layout. While the screen slides, `flow_row` and `flow_text` fit rows and lines to the circle where they are now, so text wraps again on each frame.
+
+[actions.c](src/c/actions.c) opens the menu for a numbered reply. Actions look up the message by number because new history can shift its position while the menu is open. [theme.c](src/c/theme.c) saves the Dot's color. [colors.js](src/pkjs/colors.js) maps ChatGPT's color names to watch and page colors. [eyes.c](src/c/eyes.c) draws the Dot's eyes and runs their timer. [voice.c](src/c/voice.c) handles the listening bar and recording limit. [recorder.c](src/c/recorder.c) records on the watch from the first frame, holds it until the phone is ready, for up to four seconds or two on Pebble 2 Duo, and sends numbered packets. [dictation.js](src/pkjs/dictation.js) puts them back together. `DICTATE` follows the last packet, so the phone already has the whole recording. [sound.c](src/c/sound.c) buffers and plays audio. The two share one buffer, so playback waits until the recording has been sent. Sound travels both ways in the format of [adpcm.c](src/c/adpcm.c) and [adpcm.js](src/pkjs/adpcm.js), which must match.
 
 ## Rules worth preserving
 
@@ -60,7 +66,22 @@ Only an explicit deletion produces `REMOVE`. Only a verified room switch produce
 - PebbleKit JS exposes no WebSocket ping. After a send, ten seconds without a Dot signal triggers one reconnect. A new heartbeat restarts the timer. A live reply cancels it. Quiet chats keep their socket.
 - A room switch retires the previous history loader, follower and delivery queue. Clear the old screen before loading the new room. Never reuse an old choice’s message number.
 - A transfer keeps its chunks together because the watch has one reassembly buffer. Advance history only after the watch accepts the page.
+- After changing anything in the chat, call `chat_layout`. It keeps the message being read in place, so callers never correct the position themselves.
+- Only `voice_port` in [voice.c](src/c/voice.c) says which part of the screen the hint and the Listening bar leave free. Layout, paging, visibility and taps all use it.
+- Measure a position from the edge or the center of the screen that it belongs to, never as a row of one watch. Keep checks for a shape in the files that differ by shape, such as flow.c, scroll.c and the two navigation files. Only [watch.h](src/c/watch.h) checks for one watch.
 - Keep the AppMessage key order in [package.json](package.json) stable. Match status values in [chat_types.h](src/c/chat_types.h) and message kinds in [phone.c](src/c/phone.c) with [watch/bridge.js](src/pkjs/watch/bridge.js).
+- Keep big values off the stack in anything that draws or measures. An app has 2 KB of stack on Pebble 2 Duo, and the watch's own text drawing takes about 1.2 KB of it. The flags in [wscript](wscript) also help to keep it shallow.
+
+## Adding a watch
+
+1. Add its platform to `targetPlatforms` in [package.json](package.json). A round watch also needs it on the `SELECT_TO_SEND` image, because the watch can't draw text along a curve.
+2. Run `pebble build`. It stops until you describe the watch in [watch.h](src/c/watch.h), with its buffer sizes and the firmware's Listening bar or dome. Everything the SDK knows, such as the size and shape of the screen, stays out of that file.
+3. Check the free heap that the build prints. The AppMessage buffers take twice `QUESTION_SIZE` of it, and the messages need most of the rest. A watch with 64 KB for an app needs smaller buffers in watch.h, as Pebble 2 Duo has. If you shrink the text buffers, add the watch to [watch/limits.js](src/pkjs/watch/limits.js), so the phone keeps within them.
+4. Run the watch in the emulator with the shortest and the longest reply you have, a card with choices, and a question of several lines. Look at both ends of the chat, the text sizes in the watch's settings, and the screen while it listens, counts down and slides away.
+5. On a black and white watch, draw text on `theme_color` in `theme_ink`, and never on gray, which is a pattern of dots there.
+6. Try recording on a real watch, and reading aloud if it has a speaker. Add the watch to the first line of [README.md](README.md).
+
+A screen about as large as the current ones should need nothing else. A much smaller one also needs a look at the layout distances at the top of [render.c](src/c/render.c): on a small circle, a short question may not fit above its reply, and is then left out. Fix how a row is measured instead of adding a check for one watch. A new shape needs its own version of [flow.c](src/c/flow.c), [scroll.c](src/c/scroll.c) and the navigation.
 
 ## Adding an eye mood
 
@@ -68,4 +89,4 @@ A mood is a list of poses, each with a duration, a pupil position and whether th
 
 ## Changing a message type
 
-Start with a synthetic response in [protocol.test.js](test/protocol.test.js). Normalize it in the ChatGPT parser, then decide how the watch should present it. Add a compiled-bundle test in [ui.test.js](test/ui.test.js) for the displayed text and any actions. Run `npm test` and check layout changes in the Emery emulator.
+Start with a synthetic response in [protocol.test.js](test/protocol.test.js). Normalize it in the ChatGPT parser, then decide how the watch should present it. Add a compiled-bundle test in [ui.test.js](test/ui.test.js) for the displayed text and any actions. Run `npm test` and check layout changes in the Emery and Gabbro emulators.

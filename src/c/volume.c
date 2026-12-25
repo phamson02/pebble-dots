@@ -1,11 +1,11 @@
 #include "volume.h"
 
 #include "sound.h"
+#include "theme.h"
 
 static const char* const LEVELS[] = {"250%", "200%", "150%", "100%", "50%"};
 
 static MenuLayer* s_menu;
-static GColor s_highlight;
 
 static uint16_t prv_count(MenuLayer* menu, uint16_t section, void* context) {
   return ARRAY_LENGTH(LEVELS);
@@ -33,7 +33,7 @@ static void prv_load(Window* window) {
                                .draw_row = prv_draw,
                                .select_click = prv_select,
                            });
-  menu_layer_set_highlight_colors(s_menu, s_highlight, GColorBlack);
+  menu_layer_set_highlight_colors(s_menu, theme_color(), theme_ink());
   menu_layer_set_click_config_onto_window(s_menu, window);
   menu_layer_set_selected_index(s_menu, MenuIndex(0, current), MenuRowAlignCenter, false);
   layer_add_child(root, menu_layer_get_layer(s_menu));
@@ -44,8 +44,7 @@ static void prv_unload(Window* window) {
   window_destroy(window);
 }
 
-Window* volume_create(GColor highlight) {
-  s_highlight = highlight;
+Window* volume_create(void) {
   Window* window = window_create();
   window_set_window_handlers(window, (WindowHandlers){.load = prv_load, .unload = prv_unload});
   return window;

@@ -4,13 +4,11 @@
 #include "phone.h"
 #include "util.h"
 
-#define BUFFER_SIZE 32768
 #define PACKET_MIN 800
-#define PACKET_MAX 3800
+#define PACKET_MAX (QUESTION_SIZE - 296)
 #define SEND_MS 100
 #define GAIN 3
 
-static uint8_t s_buffer[BUFFER_SIZE];
 static Adpcm s_adpcm;
 static uint32_t s_recorded;
 static uint32_t s_sent;
@@ -31,9 +29,9 @@ static void prv_send(void) {
     return;
   }
   if (waiting < (mic_capture_is_active() ? PACKET_MIN : 1)) return;
-  const uint32_t start = s_sent % BUFFER_SIZE;
-  const uint32_t length = MIN(MIN(waiting, PACKET_MAX), BUFFER_SIZE - start);
-  if (phone_sound(s_buffer + start, length, s_index)) s_sending = length;
+  const uint32_t start = s_sent % AUDIO_BUFFER_SIZE;
+  const uint32_t length = MIN(MIN(waiting, PACKET_MAX), AUDIO_BUFFER_SIZE - start);
+  if (phone_sound(g_audio + start, length, s_index)) s_sending = length;
 }
 
 static void prv_tick(void* context) {
@@ -42,13 +40,13 @@ static void prv_tick(void* context) {
 }
 
 static void prv_data(const int16_t* samples, size_t count, void* context) {
-  if (s_recorded - s_sent + count / 2 > BUFFER_SIZE) {
+  if (s_recorded - s_sent + count / 2 > AUDIO_BUFFER_SIZE) {
     s_failed("Check your phone connection");
     return;
   }
   for (size_t i = 0; i + 1 < count; i += 2) {
     const uint8_t first = adpcm_encode(&s_adpcm, samples[i] * GAIN);
-    s_buffer[s_recorded++ % BUFFER_SIZE] =
+    g_audio[s_recorded++ % AUDIO_BUFFER_SIZE] =
         first << 4 | adpcm_encode(&s_adpcm, samples[i + 1] * GAIN);
   }
 }
@@ -84,6 +82,8 @@ void recorder_flush(void (*sent)(void)) {
   s_flushed = sent;
   prv_send();
 }
+
+bool recorder_busy(void) { return s_recorded != s_sent; }
 
 void recorder_phone_ready(void) { s_phone_ready = true; }
 

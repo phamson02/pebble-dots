@@ -1,6 +1,5 @@
 #include "phone.h"
 
-#define TEXT_SIZE 9101
 #define PACKET_SIZE (QUESTION_SIZE + 64)
 
 typedef enum {

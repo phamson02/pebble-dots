@@ -1,4 +1,5 @@
 const {format, checkTranscript} = require('./format');
+const {limits, byteLength, cutBytes} = require('./limits');
 const colors = require('../colors');
 
 const CHUNK_SIZE = 400;
@@ -38,7 +39,10 @@ function cut(text, length) {
 }
 
 function packets(text, kind, extra) {
-  if (text.length > MAX_REPLY) text = cut(text, MAX_REPLY) + '…\n\n(More in ChatGPT)';
+  const size = limits().reply;
+  if (text.length > MAX_REPLY || byteLength(text) > size) {
+    text = cutBytes(cut(text, MAX_REPLY), size) + '…\n\n(More in ChatGPT)';
+  }
   const id = ++transfer;
   const result = [];
   while (text.length) {

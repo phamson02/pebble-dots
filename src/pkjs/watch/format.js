@@ -1,3 +1,5 @@
+const {limits, byteLength} = require('./limits');
+
 const FIELD = '\x1f';
 const CHOICE = '\x1e';
 
@@ -15,7 +17,7 @@ function format(message) {
 }
 
 function checkTranscript(text) {
-  if (encodeURIComponent(text).replace(/%../g, '_').length > 4095) throw 'Question too long';
+  if (byteLength(text) > limits().question) throw 'Question too long';
   return text;
 }
 

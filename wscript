@@ -5,6 +5,11 @@ from zipfile import ZipFile
 top = '.'
 out = 'build'
 
+# Keeps the stack shallow. An app has only 2 KB of it on Pebble 2 Duo, and merged functions hold all
+# of their variables at once.
+STACK_FLAGS = ['-fno-inline-functions-called-once', '-fno-inline-small-functions',
+               '-fconserve-stack']
+
 
 def options(ctx):
     ctx.load('pebble_sdk')
@@ -36,6 +41,7 @@ def build(ctx):
     binaries = []
     for platform in default_env.TARGET_PLATFORMS:
         ctx.env = ctx.all_envs[platform]
+        ctx.env.append_value('CFLAGS', STACK_FLAGS)
         ctx.set_group(platform)
         elf = ctx.env.BUILD_DIR + '/pebble-app.elf'
         ctx.pbl_build(source=ctx.path.ant_glob('src/c/*.c'), target=elf, bin_type='app')

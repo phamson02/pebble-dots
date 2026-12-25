@@ -3,13 +3,11 @@
 #include "adpcm.h"
 #include "util.h"
 
-#define QUEUE_SIZE 16384
 #define BLOCK_SAMPLES 256
 #define PLAY_MS 30
 #define SPEAKER_MAX 100
 #define VOLUME_KEY 2
 
-static uint8_t s_queue[QUEUE_SIZE];
 static uint32_t s_received;
 static uint32_t s_decoded;
 static bool s_complete;
@@ -29,7 +27,7 @@ static int16_t prv_amplify(int sample) {
 static void prv_decode_block(void) {
   int count = 0;
   while (count < BLOCK_SAMPLES && s_decoded < s_received) {
-    const uint8_t pair = s_queue[s_decoded++ % QUEUE_SIZE];
+    const uint8_t pair = g_audio[s_decoded++ % AUDIO_BUFFER_SIZE];
     s_block[count++] = prv_amplify(adpcm_decode(&s_adpcm, pair >> 4));
     s_block[count++] = prv_amplify(adpcm_decode(&s_adpcm, pair & 15));
   }
@@ -65,7 +63,7 @@ void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) 
     s_adpcm = adpcm_start();
   }
   if (!sound_playing()) return;
-  for (int i = 0; i < length; i++) s_queue[s_received++ % QUEUE_SIZE] = data[i];
+  for (int i = 0; i < length; i++) g_audio[s_received++ % AUDIO_BUFFER_SIZE] = data[i];
   s_complete = last;
   if (first) prv_play(NULL);
 }

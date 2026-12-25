@@ -87,7 +87,7 @@ static void prv_read_aloud(int32_t number) {
 }
 
 static void prv_sound(const uint8_t* data, uint16_t length, bool first, bool last) {
-  if (!voice_open()) sound_receive(data, length, first, last);
+  if (!voice_open() && !recorder_busy()) sound_receive(data, length, first, last);
 }
 
 static void prv_listen(void) {

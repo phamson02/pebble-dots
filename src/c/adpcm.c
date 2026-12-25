@@ -7,6 +7,8 @@
 
 static const uint8_t STEP_CHANGES[] = {57, 57, 57, 57, 77, 102, 128, 153};
 
+uint8_t g_audio[AUDIO_BUFFER_SIZE];
+
 Adpcm adpcm_start(void) { return (Adpcm){.step = STEP_MIN}; }
 
 int16_t adpcm_decode(Adpcm* state, uint8_t code) {

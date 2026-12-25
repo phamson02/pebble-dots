@@ -15,4 +15,6 @@ void theme_set(int32_t color) {
   persist_write_int(COLOR_KEY, color);
 }
 
-GColor theme_color(void) { return GColorFromHEX(s_color); }
+GColor theme_color(void) { return PBL_IF_COLOR_ELSE(GColorFromHEX(s_color), GColorBlack); }
+
+GColor theme_ink(void) { return PBL_IF_COLOR_ELSE(GColorBlack, GColorWhite); }

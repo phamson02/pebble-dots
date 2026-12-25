@@ -79,6 +79,29 @@ test('packet boundaries preserve complete code points within the watch inbox bud
   assert.ok(chunks.every(p => p.TEXT.isWellFormed() && Buffer.byteLength(p.TEXT) <= 1200));
 });
 
+test('replies and questions stay within the smaller buffers of Pebble 2 Duo', async () => {
+  const c = boot(signedIn(), req => req.path === '/transcribe' ? {text: 'x'.repeat(2048)} : undefined,
+    false, 'flint');
+  await tick();
+  const full = 'a'.repeat(3000);
+  c.replies.push(item(3, String.fromCodePoint(0x2588).repeat(2000)));
+  c.ask(1);
+  await tick();
+  c.replies.push(item(4, full));
+  c.ask(2);
+  await tick();
+  const sent = turn => c.packets.filter(p => p.TURN === turn && p.TEXT).map(p => p.TEXT).join('');
+  assert.ok(sent(1).isWellFormed());
+  assert.ok(Buffer.byteLength(sent(1)) < 3072);
+  assert.match(sent(1), /More in ChatGPT/);
+  assert.ok(sent(2).includes(full));
+  c.startAudio();
+  c.audio(Array(8000).fill(1000));
+  c.submit(3);
+  await tick();
+  assert.match(c.packets.at(-1).ERROR, /too long/);
+});
+
 test('a lost send acknowledgement recovers the accepted message and its reply without reposting', async () => {
   const c = boot(signedIn(), req => {
     if (req.method !== 'POST') return;

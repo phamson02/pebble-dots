@@ -1,6 +1,6 @@
 # Dots for Pebble
 
-Talk to your ChatGPT Dot from a Pebble Time 2 and read the reply on your wrist. Dots runs on your watch and Android phone, with no extra server.
+Talk to your ChatGPT Dot from a Pebble Time 2, Pebble Round 2 or Pebble 2 Duo and read the reply on your wrist. Dots runs on your watch and Android phone, with no extra server.
 
 <p>
   <img src="screenshots/emery_weather.png" width="180" alt="The question Umbrella today? answered with a forecast for the morning, afternoon and night">
@@ -22,7 +22,7 @@ The [privacy policy](PRIVACY.md) explains what Dots stores and sends.
 
 ## Use
 
-Dots listens as soon as you open it. Press **Select** to send, or **Back** to read the chat instead. Hold **Select** to talk again. Press **Select** on a reply to hear it read aloud. Tap a suggested response to send it, or move to it with **Down** and press **Select**. Dots takes its color from your Dot.
+Dots listens as soon as you open it. Press **Select** to send, or **Back** to read the chat instead. Hold **Select** to talk again. Press **Select** on a reply to hear it read aloud. Pebble Round 2 has no speaker, so there **Select** opens a shortened reply in full. Tap a suggested response to send it, or move to it with **Down** and press **Select**. Dots takes its color from your Dot.
 
 For shorter answers, turn on **Watch-friendly answers** in Settings and tap **Teach my Dot** once. You can read and edit the message it sends first. Your questions then end with ⌚, which tells your Dot to answer for a small screen.
 

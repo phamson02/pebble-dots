@@ -1,17 +1,30 @@
 #include "reader.h"
-#include "metrics.h"
 
-static ScrollLayer* s_scroll_layer;
-static TextLayer* s_text_layer;
+#include "flow.h"
+#include "metrics.h"
+#include "scroll.h"
+#include "util.h"
+
+static Scroll s_scroll;
+static Layer* s_text_layer;
 static char* s_text;
 static GFont s_font;
 
+static void prv_draw(Layer* layer, GContext* ctx) {
+  const Page page = page_moving(0, scroll_rest(&s_scroll), scroll_top(&s_scroll));
+  graphics_context_set_text_color(ctx, GColorBlack);
+  flow_text(ctx, page, s_text, s_font, PAGE_TOP, 0);
+  flow_mask(ctx, scroll_top(&s_scroll));
+}
+
+static void prv_turn(int step) {
+  const int16_t page = PBL_IF_ROUND_ELSE(PAGE_HEIGHT, scroll_view(&s_scroll).h - SCROLL_OVERLAP);
+  scroll_to(&s_scroll, scroll_rest(&s_scroll) + step * page, true);
+  layer_mark_dirty(s_text_layer);
+}
+
 static void prv_scroll_click(ClickRecognizerRef recognizer, void* context) {
-  const GRect frame = layer_get_frame(scroll_layer_get_layer(s_scroll_layer));
-  const int16_t page = frame.size.h - SCROLL_OVERLAP;
-  const bool up = click_recognizer_get_button_id(recognizer) == BUTTON_ID_UP;
-  const int16_t y = scroll_layer_get_content_offset(s_scroll_layer).y;
-  scroll_layer_set_content_offset(s_scroll_layer, GPoint(0, y + (up ? page : -page)), true);
+  prv_turn(click_recognizer_get_button_id(recognizer) == BUTTON_ID_UP ? -1 : 1);
 }
 
 static void prv_click_config(void* context) {
@@ -23,25 +36,28 @@ static void prv_load(Window* window) {
   Layer* root = window_get_root_layer(window);
   const GSize size = layer_get_bounds(root).size;
 
-  s_text_layer = text_layer_create(GRect(MARGIN, 0, size.w - 2 * MARGIN, TEXT_HEIGHT_MAX));
-  text_layer_set_font(s_text_layer, s_font);
-  text_layer_set_text(s_text_layer, s_text);
-  const int16_t height = text_layer_get_content_size(s_text_layer).h + 2 * GAP;
-  text_layer_set_size(s_text_layer, GSize(size.w - 2 * MARGIN, height));
+  int16_t height = flow_text(NULL, page_at(0), s_text, s_font, PAGE_TOP, 0) + 2 * GAP;
+#ifdef PBL_ROUND
+  height = (height - 1) / PAGE_HEIGHT * PAGE_HEIGHT + size.h;
+#endif
+  s_text_layer = layer_create(GRect(0, 0, size.w, height));
+  layer_set_update_proc(s_text_layer, prv_draw);
 
-  s_scroll_layer = scroll_layer_create(GRect(0, 0, size.w, size.h));
-  scroll_layer_set_shadow_hidden(s_scroll_layer, true);
-  scroll_layer_set_callbacks(s_scroll_layer,
-                             (ScrollLayerCallbacks){.click_config_provider = prv_click_config});
-  scroll_layer_set_click_config_onto_window(s_scroll_layer, window);
-  scroll_layer_set_content_size(s_scroll_layer, GSize(size.w, height));
-  scroll_layer_add_child(s_scroll_layer, text_layer_get_layer(s_text_layer));
-  layer_add_child(root, scroll_layer_get_layer(s_scroll_layer));
+  scroll_load(&s_scroll, window, root, (ScrollHandlers){
+                                           .click_config = prv_click_config,
+                                           .turned = prv_turn,
+                                       });
+  scroll_set_content(&s_scroll, s_text_layer);
+  scroll_resize(&s_scroll, height);
 }
 
+static void prv_appear(Window* window) { scroll_appear(&s_scroll); }
+
+static void prv_disappear(Window* window) { scroll_disappear(&s_scroll); }
+
 static void prv_unload(Window* window) {
-  text_layer_destroy(s_text_layer);
-  scroll_layer_destroy(s_scroll_layer);
+  layer_destroy(s_text_layer);
+  scroll_unload(&s_scroll);
   window_destroy(window);
   free(s_text);
   s_text = NULL;
@@ -54,6 +70,11 @@ Window* reader_create(const char* text, GFont font) {
   strcpy(s_text, text);
   s_font = font;
   Window* window = window_create();
-  window_set_window_handlers(window, (WindowHandlers){.load = prv_load, .unload = prv_unload});
+  window_set_window_handlers(window, (WindowHandlers){
+                                         .load = prv_load,
+                                         .appear = prv_appear,
+                                         .disappear = prv_disappear,
+                                         .unload = prv_unload,
+                                     });
   return window;
 }

@@ -27,6 +27,7 @@ void chat_fail(const char* error);
 bool chat_add_question(const char* text, int32_t turn);
 void chat_open_selected(void);
 void chat_collapse(void);
+void chat_refresh(void);
 void chat_appear(Window* window);
 void chat_disappear(Window* window);
 bool chat_show_latest(bool mine, const char* text, int32_t number, time_t sent, bool current,

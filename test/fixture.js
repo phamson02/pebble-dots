@@ -26,7 +26,7 @@ function signedIn(access = fixtureToken()) {
   return new Map([['dots.device', JSON.stringify({access, refresh: 'refresh-1'})]]);
 }
 
-function boot(storage = new Map(), override = () => {}, live = false) {
+function boot(storage = new Map(), override = () => {}, live = false, platform) {
   const sockets = [], logs = [];
   let now;
   class Clock extends Date {
@@ -143,6 +143,7 @@ function boot(storage = new Map(), override = () => {}, live = false) {
     setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
     Pebble: {
+      getActiveWatchInfo: () => ({platform}),
       addEventListener(type, fn) { events[type] = fn; },
       openURL(value) { url = value; },
       sendAppMessage(packet, ok, fail) {

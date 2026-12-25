@@ -8,4 +8,5 @@ typedef struct {
   ReadAloud read_aloud;
 } MessageActions;
 
+bool actions_found(const Message* message);
 void actions_open(const Message* message, MessageActions actions);
