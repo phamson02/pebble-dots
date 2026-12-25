@@ -31,6 +31,13 @@ bool phone_ask(int32_t turn, const char* text, int32_t reply_to) {
   return app_message_outbox_send() == APP_MSG_OK;
 }
 
+void phone_refresh(int32_t turn) {
+  DictionaryIterator* iter;
+  if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
+  dict_write_int32(iter, MESSAGE_KEY_REFRESH, turn);
+  app_message_outbox_send();
+}
+
 bool phone_older(void) {
   DictionaryIterator* iter;
   if (app_message_outbox_begin(&iter) != APP_MSG_OK) return false;
@@ -113,7 +120,10 @@ static void prv_receive_chunk(DictionaryIterator* iter, Kind kind, bool current)
 }
 
 static void prv_inbox_received(DictionaryIterator* iter, void* context) {
-  if (dict_find(iter, MESSAGE_KEY_READY)) s_handlers.ready();
+  if (dict_find(iter, MESSAGE_KEY_READY)) {
+    const Tuple* ios = dict_find(iter, MESSAGE_KEY_IOS);
+    s_handlers.ready(ios && ios->value->int32 == 1);
+  }
   if (dict_find(iter, MESSAGE_KEY_CLEAR)) s_handlers.clear();
   const Tuple* remove = dict_find(iter, MESSAGE_KEY_REMOVE);
   if (remove) s_handlers.remove(remove->value->int32);

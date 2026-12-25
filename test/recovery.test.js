@@ -55,6 +55,38 @@ test('a silent subscription recovers the reply by polling, then renews without r
   assert.ok(![...c.timers.values()].includes(10000));
 });
 
+test('a watch refresh checks the pending reply without a live signal, poll timer or repost', async () => {
+  const c = await connected();
+  c.ask(2);
+  await tick();
+  c.replies.push(item(4, 'Ready while the phone was inactive'));
+
+  const calls = c.calls.length;
+  c.receive({REFRESH: 1});
+  await tick();
+  assert.equal(c.calls.length, calls);
+
+  c.receive({REFRESH: 2});
+  await tick();
+  assert.equal(c.packets.at(-1).TEXT, 'Ready while the phone was inactive');
+  assert.equal(c.packets.at(-1).TURN, 2);
+  assert.equal(c.calls.filter(req => req.method === 'POST').length, 1);
+});
+
+test('only the iOS companion enables watch refresh in its ready packet', async () => {
+  const platforms = [
+    ['PKJS', 1],
+    ['Mozilla/5.0 (Linux; Android) AppleWebKit/537.36', 0],
+    [undefined, 0]
+  ];
+  for (const [userAgent, ios] of platforms) {
+    const c = boot(signedIn(), undefined, false, 'flint', userAgent);
+    await tick();
+    assert.equal(c.packets[0].READY, 1);
+    assert.equal(c.packets[0].IOS, ios);
+  }
+});
+
 test('a quiet chat stays open and a silent request gets one automatic resubscription', async () => {
   const c = await connected();
   assert.ok(![...c.timers.values()].includes(10000));

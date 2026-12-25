@@ -26,7 +26,7 @@ function signedIn(access = fixtureToken()) {
   return new Map([['dots.device', JSON.stringify({access, refresh: 'refresh-1'})]]);
 }
 
-function boot(storage = new Map(), override = () => {}, live = false, platform) {
+function boot(storage = new Map(), override = () => {}, live = false, platform, userAgent) {
   const sockets = [], logs = [];
   let now;
   class Clock extends Date {
@@ -136,6 +136,7 @@ function boot(storage = new Map(), override = () => {}, live = false, platform) 
     },
     console: {log: (...args) => logs.push(args.join(' '))},
     Date: Clock, fetch, XMLHttpRequest: XHR, atob, TextDecoder, WebSocket: live ? WebSocket : undefined,
+    navigator: userAgent === undefined ? undefined : {userAgent},
     localStorage: {
       getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
       removeItem: key => storage.delete(key)
