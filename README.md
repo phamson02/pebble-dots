@@ -2,11 +2,31 @@
 
 Talk to your ChatGPT Dot from a Pebble Time 2, Pebble Round 2 or Pebble 2 Duo and read the reply on your wrist. Dots runs on your watch and Android phone, with no extra server.
 
+**Pebble Time 2**
+
 <p>
-  <img src="screenshots/emery_weather.png" width="180" alt="The question Umbrella today? answered with a forecast for the morning, afternoon and night">
-  <img src="screenshots/emery_choices.png" width="180" alt="Three dinner ideas as suggested responses, with the Dot's eyes below them">
-  <img src="screenshots/emery_listening.png" width="180" alt="The chat with the listening bar and Select to send below it">
-  <img src="screenshots/emery_launcher.png" width="180" alt="Dots in the Pebble app menu">
+  <img src="screenshots/emery_weather.png" width="180" alt="Pebble Time 2: the question Umbrella today? answered with a forecast for the morning, afternoon and night">
+  <img src="screenshots/emery_choices.png" width="180" alt="Pebble Time 2: three dinner ideas as suggested replies, with Lemon pasta selected">
+  <img src="screenshots/emery_listening.png" width="180" alt="Pebble Time 2: the chat while listening, with Select to send at the bottom">
+  <img src="screenshots/emery_launcher.png" width="180" alt="Pebble Time 2: Dots in the Pebble app menu">
+</p>
+
+**Pebble Round 2**
+
+<p>
+  <img src="screenshots/gabbro_weather.png" width="180" alt="Pebble Round 2: the question Umbrella today? answered with a forecast for the morning, afternoon and night">
+  <img src="screenshots/gabbro_choices.png" width="180" alt="Pebble Round 2: three dinner ideas as suggested replies, with Lemon pasta selected">
+  <img src="screenshots/gabbro_listening.png" width="180" alt="Pebble Round 2: the chat while listening, with Select to send at the bottom">
+  <img src="screenshots/gabbro_launcher.png" width="180" alt="Pebble Round 2: Dots in the Pebble app menu">
+</p>
+
+**Pebble 2 Duo**
+
+<p>
+  <img src="screenshots/flint_weather.png" width="180" alt="Pebble 2 Duo: the question Umbrella today? answered with a forecast for the morning, afternoon and night">
+  <img src="screenshots/flint_choices.png" width="180" alt="Pebble 2 Duo: three dinner ideas as suggested replies, with Lemon pasta selected">
+  <img src="screenshots/flint_listening.png" width="180" alt="Pebble 2 Duo: the chat while listening, with Select to send at the bottom">
+  <img src="screenshots/flint_launcher.png" width="180" alt="Pebble 2 Duo: Dots in the Pebble app menu">
 </p>
 
 Dots is unofficial and uses private ChatGPT endpoints that can change.
