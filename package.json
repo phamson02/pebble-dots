@@ -24,7 +24,7 @@
     "messageKeys": [
       "QUESTION", "OLDER", "MORE", "STATUS", "ERROR",
       "KIND", "TEXT", "INDEX", "LAST", "TURN", "NUMBER", "SPEAK", "SOUND", "TRANSFER", "DOT_NAME",
-      "DICTATE", "READY", "EMOJI", "CLEAR", "AFTER", "REMOVE", "TIME", "COLOR"
+      "DICTATE", "READY", "EMOJI", "CLEAR", "AFTER", "REMOVE", "TIME", "COLOR", "REFRESH"
     ],
     "resources": {
       "media": [

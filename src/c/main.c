@@ -9,17 +9,30 @@
 #define GLANCE_SIZE 64
 #define SEND_TRIES 10
 #define SEND_RETRY_MS 500
+#define REFRESH_MS 10000
+#define REFRESH_LIMIT 30
 #define CONNECTED_KEY 1
 
 static Window* s_window;
 static AppTimer* s_retry_timer;
+static AppTimer* s_refresh_timer;
 static int32_t s_turn;
 static char s_question[QUESTION_SIZE];
 static int32_t s_reply_to;
 static char s_dot_name[GLANCE_SIZE];
 static int s_tries_left;
+static int s_refreshes_left;
 
 static void prv_send_question(void* context);
+
+// Incoming Bluetooth activity can wake the phone when its own polling timer is paused.
+static void prv_refresh(void* context) {
+  s_refresh_timer = NULL;
+  if (!chat_waiting() || !s_refreshes_left) return;
+  s_refreshes_left--;
+  if (!voice_open() && !recorder_busy()) phone_refresh(s_turn);
+  if (s_refreshes_left) s_refresh_timer = app_timer_register(REFRESH_MS, prv_refresh, NULL);
+}
 
 static void prv_retry(void) {
   if (--s_tries_left > 0) {
@@ -31,7 +44,12 @@ static void prv_retry(void) {
 
 static void prv_send_question(void* context) {
   s_retry_timer = NULL;
-  if (chat_sending() && !phone_ask(s_turn, s_question, s_reply_to)) prv_retry();
+  if (!chat_sending()) return;
+  if (!phone_ask(s_turn, s_question, s_reply_to)) {
+    prv_retry();
+  } else if (!s_refresh_timer && s_refreshes_left) {
+    s_refresh_timer = app_timer_register(REFRESH_MS, prv_refresh, NULL);
+  }
 }
 
 static void prv_send_failed(void) {
@@ -43,6 +61,8 @@ static void prv_history_failed(void) { chat_finish_history(HistoryFailed); }
 static void prv_start_sending(State state) {
   vibes_short_pulse();
   s_tries_left = SEND_TRIES;
+  cancel_timer(&s_refresh_timer);
+  s_refreshes_left = REFRESH_LIMIT;
   chat_set_state(state);
 }
 
@@ -127,7 +147,10 @@ static void prv_set_color(int32_t color) {
 
 static bool prv_latest(bool mine, const char* text, int32_t number, time_t sent, bool current) {
   if (!chat_show_latest(mine, text, number, sent, current, voice_open())) return false;
-  if (!mine && current) s_question[0] = '\0';
+  if (!mine && current) {
+    cancel_timer(&s_refresh_timer);
+    s_question[0] = '\0';
+  }
   return true;
 }
 
@@ -245,6 +268,7 @@ static void prv_init(void) {
 static void prv_deinit(void) {
   app_glance_reload(prv_update_glance, NULL);
   cancel_timer(&s_retry_timer);
+  cancel_timer(&s_refresh_timer);
   voice_close();
   window_destroy(s_window);
 }

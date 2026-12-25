@@ -49,6 +49,7 @@ Pebble.addEventListener('appmessage', event => {
   }
   if (data.DICTATE) transcribe(data.TURN);
   if (data.OLDER) chat.older();
+  if (data.REFRESH) chat.refresh(data.REFRESH);
   if (data.QUESTION) {
     speak.stop();
     chat.ask(data.TURN, data.QUESTION, data.NUMBER);

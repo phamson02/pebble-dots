@@ -211,5 +211,5 @@ module.exports = function follow(api, room, handlers) {
     });
   }
 
-  return {start, expect, stop};
+  return {start, expect, stop, refresh() { read(); }};
 };

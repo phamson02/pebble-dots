@@ -161,6 +161,10 @@ module.exports = function conversation(api, stopSpeaking) {
   open();
   return {
     ask,
+    refresh(number) {
+      if (!question || question.number !== number || !question.after || question.answer) return;
+      follower.refresh();
+    },
     older() {
       if (switching) clearRoom();
       else history.load();
