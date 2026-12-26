@@ -57,6 +57,7 @@ function start(api, text) {
   let complete = false;
   let decoding = false;
   let decodedSize = 0;
+  /** @type {number[] | Float32Array} */
   let samples = [];
   let whole = false;
   let sent = 0;

@@ -1,0 +1,14 @@
+{
+  "name": "dots-tools",
+  "private": true,
+  "description": "Linting, kept apart because pebble build installs every dependency in the app's package.json",
+  "scripts": {
+    "lint": "cd .. && eslint --config tools/eslint.config.js src/pkjs test && tsc --project tools"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "typescript": "^7.1.2"
+  }
+}

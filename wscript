@@ -9,6 +9,9 @@ out = 'build'
 # of their variables at once.
 STACK_FLAGS = ['-fno-inline-functions-called-once', '-fno-inline-small-functions',
                '-fconserve-stack']
+# The SDK already turns most warnings into errors, but not these.
+WARNING_FLAGS = ['-Wshadow', '-Werror=unused-function', '-Werror=unused-variable',
+                 '-Werror=unused-value']
 
 
 def options(ctx):
@@ -41,7 +44,7 @@ def build(ctx):
     binaries = []
     for platform in default_env.TARGET_PLATFORMS:
         ctx.env = ctx.all_envs[platform]
-        ctx.env.append_value('CFLAGS', STACK_FLAGS)
+        ctx.env.append_value('CFLAGS', STACK_FLAGS + WARNING_FLAGS)
         ctx.set_group(platform)
         elf = ctx.env.BUILD_DIR + '/pebble-app.elf'
         ctx.pbl_build(source=ctx.path.ant_glob('src/c/*.c'), target=elf, bin_type='app')
