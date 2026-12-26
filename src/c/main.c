@@ -61,8 +61,7 @@ static void prv_history_failed(void) { chat_finish_history(HistoryFailed); }
 
 static void prv_phone_ready(bool is_ios) {
   s_phone_is_ios = is_ios;
-  if (!is_ios)
-    cancel_timer(&s_refresh_timer);
+  if (!is_ios) cancel_timer(&s_refresh_timer);
   recorder_phone_ready();
 }
 

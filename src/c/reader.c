@@ -43,10 +43,11 @@ static void prv_load(Window* window) {
   s_text_layer = layer_create(GRect(0, 0, size.w, height));
   layer_set_update_proc(s_text_layer, prv_draw);
 
-  scroll_load(&s_scroll, window, root, (ScrollHandlers){
-                                           .click_config = prv_click_config,
-                                           .turned = prv_turn,
-                                       });
+  scroll_load(&s_scroll, window, root,
+              (ScrollHandlers){
+                  .click_config = prv_click_config,
+                  .turned = prv_turn,
+              });
   scroll_set_content(&s_scroll, s_text_layer);
   scroll_resize(&s_scroll, height);
 }

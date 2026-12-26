@@ -12,6 +12,7 @@ const Status = {IDLE: 0, SENT: 2, TYPING: 3, POLLING: 4, FOLLOWUP: 5};
 const History = {SETUP: -2, FAILED: -1, END: 0, MORE: 1};
 
 let transfer = 0;
+/** @type {Promise<boolean | void>} */
 let outbox = Promise.resolve();
 
 function send(packet, attempts) {

@@ -1,5 +1,4 @@
 #include "chat_nav.h"
-
 #include "metrics.h"
 #include "util.h"
 #include "voice.h"

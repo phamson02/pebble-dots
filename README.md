@@ -57,6 +57,8 @@ pebble build
 node --test test/*.test.js
 ```
 
+Before you open a pull request, run `npm --prefix tools ci` once, then `npm run lint`. After changing C code, run `npm run format`, which needs `clang-format` 23.
+
 The [architecture guide](ARCHITECTURE.md) explains how the code fits together.
 
 ## License

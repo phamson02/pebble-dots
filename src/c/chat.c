@@ -319,9 +319,9 @@ void chat_open_selected(void) {
     s_handlers.listen(NULL, NULL);
   } else {
     actions_open(&s_chat.messages[selected], (MessageActions){
-        .text = prv_message_text,
-        .read_aloud = s_handlers.read_aloud,
-    });
+                                                 .text = prv_message_text,
+                                                 .read_aloud = s_handlers.read_aloud,
+                                             });
   }
 }
 
@@ -643,8 +643,8 @@ void chat_load(Window* window, ChatHandlers handlers) {
   layer_set_update_proc(s_button_layer, render_button);
   layer_add_child(root, s_button_layer);
   chat_layout();
-  unobstructed_area_service_subscribe(
-      (UnobstructedAreaHandlers){.will_change = prv_area_changing}, NULL);
+  unobstructed_area_service_subscribe((UnobstructedAreaHandlers){.will_change = prv_area_changing},
+                                      NULL);
 }
 
 void chat_unload(Window* window) {

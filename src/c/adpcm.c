@@ -14,8 +14,7 @@ Adpcm adpcm_start(void) { return (Adpcm){.step = STEP_MIN}; }
 int16_t adpcm_decode(Adpcm* state, uint8_t code) {
   const int size = code & 7;
   const int change = state->step * (2 * size + 1) / 8;
-  state->sample =
-      clamp(state->sample + (code & 8 ? -change : change), INT16_MIN, INT16_MAX);
+  state->sample = clamp(state->sample + (code & 8 ? -change : change), INT16_MIN, INT16_MAX);
   state->step = clamp(state->step * STEP_CHANGES[size] / 64, STEP_MIN, STEP_MAX);
   return state->sample;
 }

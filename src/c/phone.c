@@ -65,8 +65,10 @@ static void prv_outbox_sent(DictionaryIterator* iter, void* context) {
 }
 
 static void prv_outbox_failed(DictionaryIterator* iter, AppMessageResult reason, void* context) {
-  if (dict_find(iter, MESSAGE_KEY_TURN)) s_handlers.send_failed();
-  else if (dict_find(iter, MESSAGE_KEY_OLDER)) s_handlers.history_failed();
+  if (dict_find(iter, MESSAGE_KEY_TURN))
+    s_handlers.send_failed();
+  else if (dict_find(iter, MESSAGE_KEY_OLDER))
+    s_handlers.history_failed();
   s_handlers.packet_done(false);
 }
 

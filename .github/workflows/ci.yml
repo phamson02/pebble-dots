@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/package-lock.json
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: npm --prefix tools ci --ignore-scripts
+      - run: npm run lint
+      - name: Check the C formatting
+        run: uvx clang-format==23.1.8 --dry-run --Werror src/c/*.[ch]
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install the Pebble SDK
+        run: |
+          uv tool install --python 3.13 pebble-tool==5.5.0
+          pebble sdk install 4.44
+      - name: Build
+        run: pebble build
+      - name: Test
+        run: node --test test/*.test.js
