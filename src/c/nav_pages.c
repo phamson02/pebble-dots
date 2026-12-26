@@ -1,5 +1,4 @@
 #include "chat_nav.h"
-
 #include "flow.h"
 #include "util.h"
 #include "voice.h"
@@ -87,8 +86,7 @@ static bool prv_same_stop(Stop stop) {
 static void prv_turn(int step, bool pick) {
   Stop stop = s_stop;
   bool found = prv_next_stop(&stop, step);
-  while (found &&
-         (pick ? prv_same_stop(stop) : prv_stop_y(stop) == scroll_rest(&s_chat->scroll))) {
+  while (found && (pick ? prv_same_stop(stop) : prv_stop_y(stop) == scroll_rest(&s_chat->scroll))) {
     found = prv_next_stop(&stop, step);
   }
   if (found) prv_rest_on(stop);
@@ -164,8 +162,6 @@ void nav_click(int step) {
 
 bool nav_reaches(int16_t y) { return y <= scroll_rest(&s_chat->scroll) + PAGE_HEIGHT; }
 
-bool nav_at_latest(void) {
-  return scroll_rest(&s_chat->scroll) >= s_chat->layout.latest_y - END_Y;
-}
+bool nav_at_latest(void) { return scroll_rest(&s_chat->scroll) >= s_chat->layout.latest_y - END_Y; }
 
 #endif

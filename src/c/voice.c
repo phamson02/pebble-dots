@@ -109,8 +109,8 @@ static void prv_draw_text(GContext* ctx, const char* text, const char* font, GRe
   box.origin.y += (box.size.h - height) / 2;
   box.size.h = height;
   graphics_context_set_text_color(ctx, color);
-  graphics_draw_text(ctx, text, fonts_get_system_font(font), box,
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, text, fonts_get_system_font(font), box, GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentCenter, NULL);
 }
 
 static void prv_draw_count(GContext* ctx, GRect box) {
@@ -149,16 +149,15 @@ static void prv_draw(Layer* layer, GContext* ctx) {
   if (prv_ending()) {
     prv_draw_band(ctx, slide, -BAND_ANGLE + 2 * BAND_ANGLE * s_seconds_left / COUNTDOWN_S,
                   theme_color());
-    prv_draw_count(ctx, GRect(0, BAND_TEXT_Y - COUNT_HEIGHT / 2 + slide, PBL_DISPLAY_WIDTH,
-                              COUNT_HEIGHT));
+    prv_draw_count(
+        ctx, GRect(0, BAND_TEXT_Y - COUNT_HEIGHT / 2 + slide, PBL_DISPLAY_WIDTH, COUNT_HEIGHT));
     return;
   }
   // The watch can't draw text along a curve.
   const GSize size = gbitmap_get_bounds(s_select).size;
   graphics_context_set_compositing_mode(ctx, GCompOpSet);
-  graphics_draw_bitmap_in_rect(ctx, s_select,
-                               GRect((PBL_DISPLAY_WIDTH - size.w) / 2, BAND_IMAGE_Y + slide,
-                                     size.w, size.h));
+  graphics_draw_bitmap_in_rect(
+      ctx, s_select, GRect((PBL_DISPLAY_WIDTH - size.w) / 2, BAND_IMAGE_Y + slide, size.w, size.h));
 }
 #else
 static void prv_draw_bar(GContext* ctx, GRect bar) {
@@ -175,10 +174,10 @@ static void prv_draw_listening(GContext* ctx, GSize size) {
   const GRect bar = GRect(0, size.h - LISTENING_HEIGHT, size.w, LISTENING_HEIGHT);
   prv_draw_bar(ctx, bar);
   graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, "Listening...", fonts_get_system_font(LISTENING_FONT),
-                     GRect(LISTENING_TEXT_X, bar.origin.y - LISTENING_TEXT_LIFT, size.w,
-                           LISTENING_HEIGHT),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(
+      ctx, "Listening...", fonts_get_system_font(LISTENING_FONT),
+      GRect(LISTENING_TEXT_X, bar.origin.y - LISTENING_TEXT_LIFT, size.w, LISTENING_HEIGHT),
+      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
 // The watch draws its own Listening bar, and leaves room beside it.

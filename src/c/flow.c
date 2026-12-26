@@ -159,7 +159,8 @@ int16_t flow_text(GContext* ctx, Page page, const char* text, GFont font, int16_
     graphics_draw_text(ctx, text, font, box, overflow, GTextAlignmentLeft, shape);
   } else {
     height = graphics_text_layout_get_content_size_with_attributes(text, font, box, overflow,
-                                                                   GTextAlignmentLeft, shape).h;
+                                                                   GTextAlignmentLeft, shape)
+                 .h;
   }
   graphics_text_attributes_destroy(shape);
   return height;
@@ -176,8 +177,8 @@ void flow_bar(GContext* ctx, Page page, int16_t y, int16_t height, GColor color)
   const int16_t end = MIN(y + height - top, PAGE_BOTTOM);
   if (start >= end) return;
   const GRect screen = GRect(0, top, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
-  const GRect circle = GRect(ARC_INSET, top + ARC_INSET, 2 * (RADIUS - ARC_INSET),
-                             2 * (RADIUS - ARC_INSET));
+  const GRect circle =
+      GRect(ARC_INSET, top + ARC_INSET, 2 * (RADIUS - ARC_INSET), 2 * (RADIUS - ARC_INSET));
   if (top != page.rest) {
     // Goes on past the end of a bar that fills the page, or the text would get wider there.
     const int32_t from = end == PAGE_BOTTOM ? TRIG_MAX_ANGLE / 2 : prv_edge_angle(end);
@@ -194,8 +195,7 @@ void flow_bar(GContext* ctx, Page page, int16_t y, int16_t height, GColor color)
 void flow_mask(GContext* ctx, int16_t top) {
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, GRect(0, top, PBL_DISPLAY_WIDTH, PAGE_TOP), 0, GCornerNone);
-  graphics_fill_rect(ctx, GRect(0, top + PAGE_BOTTOM, PBL_DISPLAY_WIDTH, PAGE_TOP),
-                     0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, top + PAGE_BOTTOM, PBL_DISPLAY_WIDTH, PAGE_TOP), 0, GCornerNone);
 }
 
 #else

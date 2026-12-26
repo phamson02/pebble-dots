@@ -99,9 +99,8 @@ Message render_measure(bool mine, const char* text, int32_t number) {
 
 void render_init(ChatLayout* layout) {
   layout->cut_height = prv_measure("A\nA\nA", render_font(true), TEXT_HEIGHT_MAX).h;
-  layout->longest_uncut =
-      PBL_IF_ROUND_ELSE(layout->cut_height,
-                        prv_measure("A\nA\nA\nA\nA", render_font(true), TEXT_HEIGHT_MAX).h);
+  layout->longest_uncut = PBL_IF_ROUND_ELSE(
+      layout->cut_height, prv_measure("A\nA\nA\nA\nA", render_font(true), TEXT_HEIGHT_MAX).h);
 }
 
 #ifdef PBL_ROUND
@@ -122,8 +121,7 @@ static void prv_place_reply(const ChatLayout* layout, Message* reply, const Mess
   if (!old || y + reply->box.size.h - question_y > OLD_EXCHANGE_HEIGHT) return;
 
   const int16_t middle = MAX(0, question_y - OLD_QUESTION_Y);
-  if (reply->cut ||
-      prv_reply_height(page_at(middle), reply->text, y) <= reply->box.size.h) {
+  if (reply->cut || prv_reply_height(page_at(middle), reply->text, y) <= reply->box.size.h) {
     reply->home = middle;
   }
 }
@@ -144,8 +142,8 @@ static void prv_place_stops(Message* message, const Message* after, const ChatVi
   const bool tall = box.size.h > QUESTION_MAX_HEIGHT;
   message->home = MAX(0, box.origin.y - NEW_QUESTION_Y);
   message->step = TALL_QUESTION_STEP;
-  message->last = (MAX(0, hidden) + TALL_QUESTION_STEP - 1) / TALL_QUESTION_STEP *
-                  TALL_QUESTION_STEP;
+  message->last =
+      (MAX(0, hidden) + TALL_QUESTION_STEP - 1) / TALL_QUESTION_STEP * TALL_QUESTION_STEP;
   // A short question shows above its reply, or at the end of the chat.
   if (!tall && !(after && after->mine)) message->last = -1;
 }
@@ -282,8 +280,8 @@ static void prv_draw_receipt(GContext* ctx, const ChatView* view, int16_t right,
   graphics_context_set_stroke_width(ctx, 2);
   if (view->state == StatePolling) {
     const int32_t angle = TRIG_MAX_ANGLE * view->frame / FRAMES;
-    graphics_draw_arc(ctx, GRect(right - 12, y + 5, 10, 10), GOvalScaleModeFitCircle,
-                      angle, angle + 3 * TRIG_MAX_ANGLE / 4);
+    graphics_draw_arc(ctx, GRect(right - 12, y + 5, 10, 10), GOvalScaleModeFitCircle, angle,
+                      angle + 3 * TRIG_MAX_ANGLE / 4);
     right -= 16;
   }
   for (int i = 0; i < ticks; i++) {
@@ -318,7 +316,8 @@ static void prv_draw_typing(GContext* ctx, Page page, const ChatView* view, int1
   graphics_fill_rect(ctx, box, BUBBLE_RADIUS,
                      GCornersAll & ~(mine ? GCornerBottomRight : GCornerBottomLeft));
   if (view->emoji[0] && !mine) {
-    const int16_t bounce = sin_lookup(TRIG_MAX_ANGLE * 2 * view->frame / FRAMES) * 2 / TRIG_MAX_RATIO;
+    const int16_t bounce =
+        sin_lookup(TRIG_MAX_ANGLE * 2 * view->frame / FRAMES) * 2 / TRIG_MAX_RATIO;
     prv_draw_text(ctx, view->emoji, fonts_get_system_font(FONT_KEY_GOTHIC_18),
                   GRect(box.origin.x, y + bounce, box.size.w, box.size.h), TYPING_INK,
                   GTextAlignmentCenter);

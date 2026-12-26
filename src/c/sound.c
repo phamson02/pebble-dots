@@ -41,8 +41,8 @@ static void prv_play(void* context) {
   while (true) {
     if (s_block_written == s_block_size) prv_decode_block();
     if (!s_block_size) break;
-    s_block_written += speaker_stream_write((uint8_t*)s_block + s_block_written,
-                                            s_block_size - s_block_written);
+    s_block_written +=
+        speaker_stream_write((uint8_t*)s_block + s_block_written, s_block_size - s_block_written);
     if (s_block_written < s_block_size) break;
   }
   if (s_complete && !s_block_size) {

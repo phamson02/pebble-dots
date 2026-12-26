@@ -76,8 +76,8 @@ static int16_t prv_draw_row(GContext* ctx, const char* row, const char* end, GFo
   }
   const int16_t height = prv_draw_part(ctx, title + 1, detail, font, box);
   box.origin.y += height;
-  return height + prv_draw_part(ctx, detail + 1, end,
-                                fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), box);
+  return height +
+         prv_draw_part(ctx, detail + 1, end, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), box);
 }
 
 // Returns the box of the choice.
@@ -140,8 +140,8 @@ int16_t card_draw(GContext* ctx, Page page, const char* text, GFont font, int16_
       if (ctx && flow_shown(shown, y, height)) {
         prv_draw_choice(ctx, text + 1, end, font, flow_row(shown, y, height, CHOICE_INSET), found);
       }
-      box = prv_draw_choice(NULL, text + 1, end, font,
-                            flow_home_row(page, y, height, CHOICE_INSET), found);
+      box = prv_draw_choice(NULL, text + 1, end, font, flow_home_row(page, y, height, CHOICE_INSET),
+                            found);
       if (found && selected_box) *selected_box = box;
       y += box.size.h;
     } else {
