@@ -1,6 +1,7 @@
 const {isTemporary} = require('./chatgpt/session');
 const {sameContent} = require('./chatgpt/messages');
 const subscribe = require('./chatgpt/live');
+const mark = require('./profile');
 
 const QUIET = 5 * 60 * 1000;
 // ChatGPT repeats the signal every one to three seconds, and doesn't say when it ends.
@@ -41,6 +42,7 @@ module.exports = function follow(api, room, handlers) {
     },
     typing: onHeartbeat,
     changed(reply) {
+      mark(reply ? 'notify_reply' : 'notify_change');
       if (reply) {
         clearTimeout(signalTimer);
         if (part) part.replyPending = true;
@@ -132,6 +134,8 @@ module.exports = function follow(api, room, handlers) {
   }
 
   function onHeartbeat(emoji) {
+    // Heartbeats belong to the room and can precede the send receipt.
+    mark('typing');
     if (emoji === undefined && heartbeat) emoji = heartbeat.emoji;
     const changed = !heartbeat || heartbeat.emoji !== emoji;
     heartbeat = {emoji, followup: !!part && part.replyPending};
@@ -183,7 +187,12 @@ module.exports = function follow(api, room, handlers) {
     // A subscription alone does not prove that the Dot's events are arriving.
     const slow = connected && !failures && (!part.waiting || !!heartbeat);
     const delay = recheck ? 500 : pollDelay(Date.now() - part.updated, slow);
-    pollTimer = setTimeout(read, delay);
+    pollTimer = setTimeout(poll, delay);
+  }
+
+  function poll() {
+    if (part && part.waiting) mark('poll');
+    read();
   }
 
   function read(notified = false) {
@@ -199,7 +208,10 @@ module.exports = function follow(api, room, handlers) {
     // A local send and its server receipt can each race this read.
     const snapshot = handlers.snapshot();
     current.reading = true;
+    const tracing = current.waiting;
+    if (tracing) mark('read', snapshot.accepted);
     api.since(room, current.after).then(news => {
+      if (tracing) mark('read_done', snapshot.accepted);
       if (current !== part) return;
       failures = 0;
       latest = news.latest || latest;
@@ -207,6 +219,7 @@ module.exports = function follow(api, room, handlers) {
       const updated = show(news, snapshot);
       schedule(notified && !updated);
     }).catch(error => {
+      if (tracing) mark('read_failed', snapshot.accepted);
       if (current !== part) return;
       if (snapshot.accepted !== handlers.snapshot().accepted) return schedule();
       failures++;

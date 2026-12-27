@@ -1,3 +1,4 @@
+const mark = require('../profile');
 const session = require('./session');
 const messages = require('./messages');
 const {isTemporary, SEND_TIMEOUT} = session;
@@ -35,6 +36,7 @@ function checkRoom(room, profile) {
 }
 
 function verifyDot(request) {
+  mark('verify');
   return request('/tbo/primary').then(result => {
     const selected = result.selection;
     if (!selected || !selected.available || !selected.aeon_id ||
@@ -50,7 +52,11 @@ function verifyDot(request) {
       return profile;
     });
   }).then(profile => {
-    return request(roomPath(profile.messaging_room_id)).then(room => checkRoom(room, profile));
+    return request(roomPath(profile.messaging_room_id)).then(room => {
+      const verified = checkRoom(room, profile);
+      mark('verified');
+      return verified;
+    });
   });
 }
 
@@ -127,8 +133,11 @@ function client(tokens, onRenew, onReject) {
     history(room, before) {
       const size = before ? PAGE_SIZE : OPENING_SIZE;
       const limit = size + SPARE;
-      return read(room, 'before', before, limit)
-        .then(items => messages.history(items, room.member, size, limit, sent));
+      mark('history');
+      return read(room, 'before', before, limit).then(items => {
+        mark('history_received');
+        return messages.history(items, room.member, size, limit, sent);
+      });
     },
     since(room, after) {
       return read(room, 'after', after).then(items => messages.updates(items, room.member, sent));

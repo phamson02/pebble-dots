@@ -1,5 +1,6 @@
 #include "chat.h"
 #include "phone.h"
+#include "profile.h"
 #include "question.h"
 #include "recorder.h"
 #include "sound.h"
@@ -138,6 +139,7 @@ static void prv_init(void) {
                                            .unload = prv_window_unload,
                                        });
   window_stack_push(s_window, false);
+  profile_once(WindowLoaded);
 
   phone_open((PhoneHandlers){
       .ready = question_ready,
@@ -173,6 +175,7 @@ static void prv_deinit(void) {
 }
 
 int main(void) {
+  profile_start();
   prv_init();
   app_event_loop();
   prv_deinit();

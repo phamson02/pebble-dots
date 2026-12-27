@@ -1,3 +1,4 @@
+const mark = require('./profile');
 const {OPENING_SIZE} = require('./chatgpt/client');
 const {description} = require('./chatgpt/session');
 const settings = require('./settings');
@@ -83,6 +84,7 @@ module.exports = function conversation(api, stopSpeaking) {
     if (!question || question.request.id !== request) return follower.start(id);
     question.confirm(id);
     accepted = question.request.number;
+    mark('accepted', accepted);
     follower.expect(id);
   }
 
@@ -109,6 +111,7 @@ module.exports = function conversation(api, stopSpeaking) {
       message(message, order, snapshot) {
         const entry = timeline.latest(message, snapshot, order);
         if (!entry) return false;
+        if (!message.mine && question && question.waiting && entry.turn === accepted) mark('reply', entry.turn);
         save();
         const transfer = delivery.latest(entry);
         if (question) question.remember(transfer);
@@ -137,8 +140,10 @@ module.exports = function conversation(api, stopSpeaking) {
   function send() {
     const turn = question;
     const {request} = turn;
+    mark('send', request.number);
     verify().then(verifiedRoom => {
       if (turn !== question || !turn.sending) return;
+      mark('post', request.number);
       return api.ask(verifiedRoom, request).then(id => {
         if (!stopped && room.id === verifiedRoom.id) confirm(request.id, id);
       });

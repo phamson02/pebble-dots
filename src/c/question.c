@@ -2,6 +2,7 @@
 
 #include "chat.h"
 #include "phone.h"
+#include "profile.h"
 #include "recorder.h"
 #include "util.h"
 #include "voice.h"
@@ -116,7 +117,10 @@ void question_send_failed(int32_t turn) {
   }
 }
 
-static void prv_recording_sent(void) { prv_send(NULL); }
+static void prv_recording_sent(void) {
+  profile_turn("flushed", s_turn);
+  prv_send(NULL);
+}
 
 static void prv_start(Phase phase) {
   vibes_short_pulse();
@@ -145,6 +149,7 @@ void question_recording_failed(const char* error) {
 
 void question_recorded(void) {
   s_turn++;
+  profile_turn("submit", s_turn);
   s_text[0] = '\0';
   s_reply_to = 0;
   prv_start(Transcribing);
@@ -170,6 +175,7 @@ void question_transcript(int32_t turn, const char* text) {
     prv_fail("Could not display question");
     return;
   }
+  profile_turn("transcript", turn);
   strcpy(s_text, text);
   prv_wait(Sending, SEND_LIMIT_MS);
 }
@@ -179,6 +185,7 @@ void question_status(int32_t turn, State status, const char* emoji) {
   chat_set_emoji(emoji);
   if (question_waiting() &&
       (status == StateSent || status == StateTyping || status == StatePolling)) {
+    if (s_phase != Waiting) profile_turn("accepted", turn);
     s_activity = status;
     prv_wait(Waiting, ANSWER_LIMIT_MS);
   } else if (s_phase == Idle && s_activity != status) {
@@ -214,6 +221,7 @@ bool question_latest(int32_t turn, bool mine, const char* text, int32_t number, 
   }
   const bool first = change == ChatAdded;
   const bool answer = first && !mine && current && question_waiting();
+  if (answer) profile_answer(turn, number);
   if (!mine && current && (first || question_display() == StateFollowup)) prv_idle();
   chat_show_latest(mine, first, answer);
   return true;
@@ -233,6 +241,7 @@ void question_clear(void) {
 }
 
 void question_ready(bool is_ios) {
+  profile_once(PhoneReady);
   s_phone_is_ios = is_ios;
   if (!is_ios) cancel_timer(&s_refresh_timer);
   // The new phone session cannot retry the old text. Keep local recording errors visible.

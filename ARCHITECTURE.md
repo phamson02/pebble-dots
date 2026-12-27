@@ -101,6 +101,18 @@ A round screen rests only on stops. Layout decides them all: the pages of each r
 
 [watch.test.js](test/watch.test.js) runs the real code of the watch and the phone together. [pebble.c](test/pebble.c) stands in for PebbleOS, [watch.js](test/watch.js) builds it with src/c for this computer and presses the buttons, and [fixture.js](test/fixture.js) is the phone. Packets and time move only when a test says so, so it can stop with a packet on its way. Memory errors and leaks fail the test. It simulates taps and counts audio bytes. It approximates text sizes and skips the system menus, so check layout and navigation in the emulator. It can't show whether the stack is deep enough. If a test needs a call that does nothing in pebble.c, write it there.
 
+### Measuring launch and replies
+
+Run `DOTS_PROFILE=1 npm test` and install the resulting PBW. Start log capture and launch Dots on the watch. A developer launch can return `MicCaptureStartErrNotForeground`. Leave Dots open for at least two seconds for the startup report. Press Back to cancel recording. For a full reply trace, submit a real question and leave the chat visible until the answer appears. Rebuild with `npm test` and reinstall to turn profiling off.
+
+- `Dots boot` reports milliseconds from watch `main`. The button press and OS startup precede that clock. `mic` marks successful capture startup, `sample` the first audio callback, `frame` the first overlay draw and `chat` the first visible message draw. `ready`, `tx` and `ack` show when the companion became ready and the first audio packet left and was acknowledged. Missing events read `-1`. `result` is the SDK capture result and `heap` is free bytes at report time.
+- `Dots timing watch` uses the same clock. Subtract `submit` from `drawn` for the wait a user experiences after pressing Select. `flushed`, `transcript`, `accepted` and `answer` split that wait into stages.
+- `Dots timing js` uses phone wall time. Compare timestamps within a device and match turns across devices. Turn zero marks events without a specific question. Look for `notify_reply` or `poll` before `read`, `read_done` and `reply`. The phone can measure when it first sees a reply. It cannot determine when the server first made that reply available.
+
+Each `typing` marker timestamps a heartbeat when the phone receives it. Heartbeats belong to the room and may arrive before `accepted`. For a single question, compare the first heartbeat after `post` with `reply`. Overlapping questions or follow-ups can make attribution ambiguous. A missing heartbeat alone cannot establish that the Dot was asleep.
+
+The timing markers omit audio, chat text, credentials and server IDs. [audio-transfer.test.js](test/audio-transfer.test.js) simulates a late phone, a lost packet, a lost acknowledgement and clip expiry without sending real audio.
+
 ### Replaying concurrency tests
 
 `npm test` builds the watch bundle and runs eight seeds each for [network ordering](test/network.test.js), [memory pressure and retries](test/pressure.test.js) and [audio interruptions](test/interruptions.test.js). Each seed picks a repeatable sequence of events. These tests use simulated devices and synthetic messages. They require no phone or account.

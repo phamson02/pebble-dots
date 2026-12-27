@@ -2,6 +2,7 @@
 
 #include "adpcm.h"
 #include "phone.h"
+#include "profile.h"
 #include "util.h"
 
 #define PACKET_MIN 800
@@ -38,6 +39,7 @@ static void prv_send(void) {
   if (phone_sound(g_audio + start, length, s_index)) {
     s_packet_length = length;
     s_sending = true;
+    profile_once(FirstAudioSent);
   }
 }
 
@@ -47,6 +49,7 @@ static void prv_tick(void* context) {
 }
 
 static void prv_data(const int16_t* samples, size_t count, void* context) {
+  if (!s_recorded) profile_once(FirstSample);
   if (s_recorded - s_sent + count / 2 > AUDIO_BUFFER_SIZE) {
     s_failed("Check your phone connection");
     return;
@@ -68,6 +71,7 @@ MicCaptureStartResult recorder_start(void (*failed)(const char* error)) {
   s_adpcm = adpcm_start();
   const MicCaptureHandlers handlers = {.data = prv_data, .stopped = prv_stopped};
   const MicCaptureStartResult result = mic_capture_start(handlers, NULL);
+  profile_mic(result);
   if (result != MicCaptureStartOk) return result;
   app_comm_set_sniff_interval(SNIFF_INTERVAL_REDUCED);
   s_timer = app_timer_register(SEND_MS, prv_tick, NULL);
@@ -100,6 +104,7 @@ void recorder_phone_ready(void) {
 
 void recorder_packet_done(bool sent) {
   if (sent && s_sending) {
+    profile_once(FirstAudioAck);
     s_sent += s_packet_length;
     s_packet_length = 0;
     s_index++;

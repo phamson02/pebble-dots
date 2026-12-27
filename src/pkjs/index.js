@@ -1,3 +1,5 @@
+const mark = require('./profile');
+mark('startup');
 const {SETUP, description} = require('./chatgpt/session');
 const conversation = require('./conversation');
 const settings = require('./settings');
@@ -24,8 +26,13 @@ function transcribe(turn) {
   if (turn <= recordingTurn) return;
   recordingTurn = turn;
   const client = api;
-  dictation.take().then(audio => client.transcribe(audio)).then(watch.checkTranscript).then(text => {
+  mark('dictate', turn);
+  dictation.take().then(audio => {
+    mark('transcribe', turn);
+    return client.transcribe(audio);
+  }).then(watch.checkTranscript).then(text => {
     if (api !== client || recordingTurn !== turn) return;
+    mark('transcribed', turn);
     watch.transcript(turn, text);
     chat.ask(turn, text);
   }).catch(error => {
@@ -34,7 +41,10 @@ function transcribe(turn) {
   });
 }
 
-Pebble.addEventListener('ready', () => settings.start(changeSession));
+Pebble.addEventListener('ready', () => {
+  mark('ready');
+  settings.start(changeSession);
+});
 Pebble.addEventListener('appmessage', event => {
   const data = event.payload;
   if (!chat) {
@@ -43,7 +53,10 @@ Pebble.addEventListener('appmessage', event => {
     return;
   }
   if (data.SOUND) {
-    if (data.INDEX === 0) speak.stop();
+    if (data.INDEX === 0) {
+      mark('audio');
+      speak.stop();
+    }
     dictation.add(data.INDEX, data.SOUND);
   }
   if (data.DICTATE) transcribe(data.TURN);

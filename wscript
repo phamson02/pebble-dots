@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -41,10 +42,13 @@ def build(ctx):
     ctx.load('pebble_sdk')
 
     default_env = ctx.env
+    profiling = os.environ.get('DOTS_PROFILE') == '1'
     binaries = []
     for platform in default_env.TARGET_PLATFORMS:
         ctx.env = ctx.all_envs[platform]
         ctx.env.append_value('CFLAGS', STACK_FLAGS + WARNING_FLAGS)
+        if profiling:
+            ctx.env.append_value('CFLAGS', ['-DDOTS_PROFILE'])
         ctx.set_group(platform)
         elf = ctx.env.BUILD_DIR + '/pebble-app.elf'
         ctx.pbl_build(source=ctx.path.ant_glob('src/c/*.c'), target=elf, bin_type='app')
@@ -56,6 +60,8 @@ def build(ctx):
     settings = ctx.bldnode.make_node('js/dots-settings.js')
     settings.parent.mkdir()
     settings.write('module.exports = ' + json.dumps(html.read(encoding='utf-8')) + ';')
-    ctx.pbl_bundle(binaries=binaries, js=ctx.path.ant_glob('src/pkjs/**/*.js') + [settings],
+    profile = ctx.bldnode.make_node('js/dots-profiling.js')
+    profile.write('module.exports = ' + json.dumps(profiling) + ';')
+    ctx.pbl_bundle(binaries=binaries, js=ctx.path.ant_glob('src/pkjs/**/*.js') + [settings, profile],
                    js_entry_file='src/pkjs/index.js')
     ctx.add_post_fun(strip_embedded_sources)

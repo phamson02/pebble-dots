@@ -1,6 +1,7 @@
 #include "voice.h"
 
 #include "chat.h"
+#include "profile.h"
 #include "question.h"
 #include "recorder.h"
 #include "theme.h"
@@ -143,6 +144,7 @@ static void prv_draw_band(GContext* ctx, int16_t slide, int to, GColor color) {
 
 // The band slides in and out with the dome.
 static void prv_draw(Layer* layer, GContext* ctx) {
+  profile_once(FirstFrame);
   const int16_t height = layer_get_unobstructed_bounds(layer).size.h;
   const int16_t slide = height - (PBL_DISPLAY_HEIGHT - DOME_HEIGHT);
   if (!s_open && height == PBL_DISPLAY_HEIGHT) return;
@@ -183,6 +185,7 @@ static void prv_draw_listening(GContext* ctx, GSize size) {
 
 // The watch draws its own Listening bar, and leaves room beside it.
 static void prv_draw(Layer* layer, GContext* ctx) {
+  profile_once(FirstFrame);
   GRect area;
   if (s_open) prv_draw_listening(ctx, layer_get_bounds(layer).size);
   if (!layer_get_mic_accessory_bounds(layer, &area)) return;

@@ -1,9 +1,31 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const {boot, signedIn, tick, unpack} = require('./fixture');
+const {boot, item, signedIn, tick, unpack} = require('./fixture');
 
 const tone = Int16Array.from({length: 1600}, (_, i) => i % 40 < 20 ? 1250 : -1250);
 const posts = c => c.calls.filter(x => x.method === 'POST');
+
+test('timing logs are opt-in and contain only stages, turn numbers and timestamps', async () => {
+  const c = boot(signedIn());
+  await tick();
+  c.startAudio();
+  c.audio(tone);
+  c.submit(7);
+  await tick();
+  c.replies.push(item(4, 'Private reply'));
+  await c.poll();
+  assert.equal(c.packets.at(-1).TEXT, 'Private reply');
+  const timings = c.logs.filter(line => line.startsWith('Dots timing'));
+  if (!require('../build/js/dots-profiling')) return assert.deepEqual(timings, []);
+  const stages = timings.map(line => {
+    assert.match(line, /^Dots timing js [a-z_]+ turn=(0|7) ms=\d+$/);
+    return line.split(' ')[3];
+  });
+  assert.deepEqual(stages.slice(stages.indexOf('audio')), [
+    'audio', 'dictate', 'transcribe', 'transcribed', 'send', 'post', 'accepted',
+    'read', 'read_done', 'poll', 'read', 'read_done', 'reply'
+  ]);
+});
 
 test('only a signed-in companion signals readiness before loading messages', async () => {
   const connected = boot(signedIn());

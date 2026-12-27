@@ -4,6 +4,7 @@
 #include "eyes.h"
 #include "flow.h"
 #include "metrics.h"
+#include "profile.h"
 #include "theme.h"
 #include "util.h"
 
@@ -531,6 +532,8 @@ void render_chat(GContext* ctx, const ChatLayout* layout, const Message* message
       flow_text(ctx, page, message->text, render_font(true), box.origin.y,
                 PBL_IF_ROUND_ELSE(true, message->cut) ? box.size.h : 0, GTextAlignmentLeft);
     }
+    profile_once(FirstChat);
+    profile_drawn(message->number);
   }
   const Page end = prv_end_page(layout, view);
   if (view->state == StateFailed && flow_shown(end, layout->end_y, TYPING_HEIGHT)) {
