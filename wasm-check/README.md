@@ -31,6 +31,18 @@ If playback is unavailable, the decoder result alone is useful. Press **Select**
 
 Init measures unpacking the module, synchronous compilation, instantiation and decoder setup after the small function test. Opus covers packet copies, decoding and verification of 240 ms of mono audio at 16 kHz. Both times are approximate wall-clock milliseconds on the phone. They exclude network, speaker playback, ADPCM and the Bluetooth round trip. A locked test also depends on the companion waking up. Results apply to the tested phone and software versions.
 
+## Screenshots
+
+These emulator screenshots show what to look for on the watch. The **PASS** screens use a simulated phone reply with example timings. **NO WASM** is the emulator’s actual result. Please report what your own watch shows.
+
+| State | Pebble Time 2 | Pebble 2 Duo |
+| --- | --- | --- |
+| Ready to play | ![Time 2 ready to play](screenshots/time2-ready.png) | ![2 Duo ready to play](screenshots/duo-ready.png) |
+| Playing | ![Time 2 playing](screenshots/time2-playing.png) | ![2 Duo playing](screenshots/duo-playing.png) |
+| Stream ended | ![Time 2 stream ended](screenshots/time2-end.png) | ![2 Duo stream ended](screenshots/duo-end.png) |
+| Stopped with Select | ![Time 2 stopped with select](screenshots/time2-stopped.png) | ![2 Duo stopped with select](screenshots/duo-stopped.png) |
+| WebAssembly unavailable | ![Time 2 webassembly unavailable](screenshots/time2-no-wasm.png) | ![2 Duo webassembly unavailable](screenshots/duo-no-wasm.png) |
+
 ## Build and verification
 
 The prebuilt PBW above is ready to install. Check out the full branch for the shared Dots ADPCM sources. Build from the repository root with Node 22, Python 3, Pebble Tool 5.5.1 and Pebble SDK 4.44.
