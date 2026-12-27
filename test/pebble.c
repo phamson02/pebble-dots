@@ -11,6 +11,7 @@
 #define TIME_LIMIT_S 30
 #define TALK_MS 20
 #define TALK_SAMPLES 320
+#define DRAIN_MS 500
 
 // These do nothing, and return 0, false, NULL or an empty rectangle.
 #define NOTHING(name)                      \
@@ -137,6 +138,8 @@ void app_timer_cancel(AppTimer* timer) {
   free(timer);
 }
 
+static void prv_drain(void);
+
 static void prv_wait(uint32_t ms) {
   const uint32_t end = s_now + ms;
   while (s_timers && s_timers->due <= end) {
@@ -146,6 +149,7 @@ static void prv_wait(uint32_t ms) {
     timer.callback(timer.data);
   }
   s_now = end;
+  prv_drain();
 }
 
 // Messages. One is on its way to the phone at a time, until the phone has it.
@@ -281,6 +285,7 @@ static void prv_talk(int ms) {
 
 static SpeakerStatus s_speaker;
 static uint32_t s_played;
+static uint32_t s_drained;
 
 SpeakerStatus speaker_get_status(void) { return s_speaker; }
 
@@ -300,7 +305,15 @@ void speaker_stop(void) {
   s_speaker = SpeakerStatusIdle;
 }
 
-void speaker_stream_close(void) { speaker_stop(); }
+// What the speaker already has still plays after this.
+void speaker_stream_close(void) {
+  s_speaker = SpeakerStatusDraining;
+  s_drained = s_now + DRAIN_MS;
+}
+
+static void prv_drain(void) {
+  if (s_speaker == SpeakerStatusDraining && s_now >= s_drained) speaker_stop();
+}
 
 // Text. Each letter is half as wide as its font is high, and lines break only at spaces.
 

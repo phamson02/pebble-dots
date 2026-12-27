@@ -8,7 +8,7 @@ void sound_receive(int32_t reading, const uint8_t* data, uint16_t length, bool f
 void sound_stop(void);
 // Also stops the phone.
 void sound_cancel(void);
-// The phone ended the reading before its last piece.
+// The reading ended before its last piece, or its request never reached the phone.
 void sound_ended(int32_t reading, bool failed);
 bool sound_playing(void);
 int sound_volume(void);

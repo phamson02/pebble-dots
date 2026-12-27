@@ -66,8 +66,11 @@ static void prv_outbox_sent(DictionaryIterator* iter, void* context) {
 
 static void prv_outbox_failed(DictionaryIterator* iter, AppMessageResult reason, void* context) {
   const Tuple* turn = dict_find(iter, MESSAGE_KEY_TURN);
+  const Tuple* reading = dict_find(iter, MESSAGE_KEY_READING);
   if (turn)
     s_handlers.send_failed(turn->value->int32);
+  else if (reading)
+    s_handlers.reading_ended(reading->value->int32, true);
   else if (dict_find(iter, MESSAGE_KEY_OLDER))
     s_handlers.history_failed();
   s_handlers.packet_done(false);

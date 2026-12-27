@@ -72,12 +72,12 @@ bool sound_read(int32_t number) {
 }
 
 void sound_receive(int32_t reading, const uint8_t* data, uint16_t length, bool first, bool last) {
-  if (reading != s_reading) return;
   if (!s_wanted) {
-    // The phone missed that this reading was cancelled.
+    // The phone missed that its reading was cancelled.
     phone_speak(0, s_reading);
     return;
   }
+  if (reading != s_reading) return;
   if (first) {
     s_volume = sound_volume();
     const int volume = clamp(s_volume, 0, SPEAKER_MAX);
@@ -100,9 +100,10 @@ void sound_stop(void) {
 }
 
 void sound_cancel(void) {
-  if (!s_wanted) return;
+  // The speaker can still play its last sound after the reading is complete.
+  const bool wanted = s_wanted;
   sound_stop();
-  phone_speak(0, s_reading);
+  if (wanted) phone_speak(0, s_reading);
 }
 
 void sound_ended(int32_t reading, bool failed) {

@@ -496,6 +496,42 @@ test('a reading that a recording interrupts before its first sound never plays',
   assert.ok(recording.cancelled);
 });
 
+for (const [how, stop] of [
+  ['Stop reading', watch => watch.act('Stop reading')],
+  ['a new recording', watch => watch.hold('select')]
+]) {
+  test(how + ' cuts off the last sound that the speaker still has', async t => {
+    const {watch, phone} = await startReading(t);
+    phone.calls.at(-1).receive(100, true);
+    await tick();
+    await phone.poll(50);
+    await phone.poll(50);
+    await watch.receive();
+    assert.deepEqual(await watch.wait(100), []);
+    assert.deepEqual(await stop(watch), [['11200']]);
+    assert.equal(watch.alarms, 0);
+  });
+}
+
+test('a request to read that gets lost fails, and ends the reading before it', async t => {
+  const {watch, phone} = await startReading(t);
+  const recording = phone.calls.at(-1);
+  await watch.act('Read aloud');
+  assert.equal((await watch.failSend()).READING, 2);
+  assert.equal(watch.alarms, 1);
+  recording.receive(5500);
+  await tick();
+  await phone.poll(50);
+  await phone.poll(50);
+  await watch.settle();
+  assert.equal(watch.sent.at(-1).SPEAK, 0);
+  recording.receive(100);
+  await tick();
+  assert.ok(recording.cancelled);
+  assert.deepEqual(await watch.wait(60000), []);
+  assert.equal(watch.alarms, 1);
+});
+
 test('a reading that plays to its end does not fail', async t => {
   const {watch, phone} = await startReading(t);
   phone.calls.at(-1).receive(100, true);
