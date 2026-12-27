@@ -102,11 +102,11 @@ module.exports = function conversation(api, stopSpeaking) {
     follower = follow(api, active, {
       received,
       message(message, first) {
-        const number = timeline.latest(message);
-        if (!number) return;
+        const entry = timeline.latest(message, delivery.accepted);
+        if (!entry) return;
         save();
-        const transfer = delivery.latest(message, number);
-        if (!message.mine && question.number === delivery.accepted && (first || question.answer)) {
+        const transfer = delivery.latest(entry);
+        if (!message.mine && question.number === transfer.turn && (first || question.answer)) {
           question.answer = transfer;
         }
       },

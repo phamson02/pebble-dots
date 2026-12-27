@@ -26,6 +26,11 @@ static bool s_phone_is_ios;
 
 static void prv_send_question(void* context);
 
+// Turn 0 belongs to no question, so it can't end the wait for one.
+static bool prv_current(int32_t turn) {
+  return turn ? turn == s_turn : !s_question[0] && !chat_waiting();
+}
+
 // Send a message to nudge the iOS app when phone-side polling is paused.
 static void prv_refresh(void* context) {
   s_refresh_timer = NULL;
@@ -59,9 +64,24 @@ static void prv_send_failed(void) {
 
 static void prv_history_failed(void) { chat_finish_history(HistoryFailed); }
 
+static void prv_forget_question(void) {
+  s_question[0] = '\0';
+  if (chat_state() != StateFailed) chat_set_state(StateIdle);
+}
+
+// Another chat, or phone code that restarted while Dots stayed open. Neither knows the last
+// question, so asking it again could send it twice. A recording has not become a question yet.
+static void prv_clear(void) {
+  chat_clear();
+  if (chat_state() == StateTranscribing) return;
+  if (chat_sending()) chat_fail("Question interrupted");
+  prv_forget_question();
+}
+
 static void prv_phone_ready(bool is_ios) {
   s_phone_is_ios = is_ios;
   if (!is_ios) cancel_timer(&s_refresh_timer);
+  prv_clear();
   recorder_phone_ready();
 }
 
@@ -103,7 +123,11 @@ static void prv_set_connected(bool connected) {
   if (connected != persist_read_bool(CONNECTED_KEY)) {
     persist_write_bool(CONNECTED_KEY, connected);
   }
-  if (!connected) voice_close();
+  if (!connected) {
+    voice_close();
+    if (chat_waiting()) chat_fail("Open Dots settings in Pebble");
+    prv_forget_question();
+  }
   chat_set_needs_setup(!connected);
 }
 
@@ -152,17 +176,15 @@ static void prv_set_color(int32_t color) {
   layer_mark_dirty(window_get_root_layer(s_window));
 }
 
-static bool prv_latest(bool mine, const char* text, int32_t number, time_t sent, bool current) {
-  if (!chat_show_latest(mine, text, number, sent, current, voice_open())) return false;
-  if (!mine && current) {
-    cancel_timer(&s_refresh_timer);
-    s_question[0] = '\0';
-  }
+static bool prv_latest(int32_t turn, bool mine, const char* text, int32_t number, time_t sent) {
+  if (!chat_show_latest(mine, text, number, sent, prv_current(turn), voice_open())) return false;
+  // An edit to an earlier reply doesn't end the wait.
+  if (chat_state() == StateIdle) s_question[0] = '\0';
   return true;
 }
 
-static void prv_transcript(const char* text) {
-  if (s_question[0] || chat_state() != StateTranscribing) return;
+static void prv_transcript(int32_t turn, const char* text) {
+  if (turn != s_turn || chat_state() != StateTranscribing) return;
   if (strlen(text) >= sizeof(s_question) || !chat_add_question(text, s_turn)) {
     chat_fail("Could not display question");
     return;
@@ -171,7 +193,8 @@ static void prv_transcript(const char* text) {
   chat_set_state(StateSending);
 }
 
-static void prv_status(State next, const char* emoji) {
+static void prv_status(int32_t turn, State next, const char* emoji) {
+  if (!prv_current(turn)) return;
   chat_set_emoji(emoji);
   if (chat_waiting() && (next == StateSent || next == StateTyping || next == StatePolling)) {
     chat_set_state(next);
@@ -181,8 +204,8 @@ static void prv_status(State next, const char* emoji) {
   }
 }
 
-static void prv_error(const char* error) {
-  if (s_question[0] || chat_waiting()) chat_fail(error);
+static void prv_error(int32_t turn, const char* error) {
+  if (turn == s_turn && (s_question[0] || chat_waiting())) chat_fail(error);
 }
 
 static void prv_history(HistoryStatus status) {
@@ -197,7 +220,7 @@ static void prv_select_click(ClickRecognizerRef recognizer, void* context) {
     chat_open_selected();
   } else if (s_question[0]) {
     prv_ask();
-  } else {
+  } else if (!chat_needs_setup()) {
     prv_listen();
   }
 }
@@ -249,7 +272,7 @@ static void prv_init(void) {
 
   phone_open((PhoneHandlers){
       .ready = prv_phone_ready,
-      .clear = chat_clear,
+      .clear = prv_clear,
       .remove = chat_remove,
       .name = prv_set_dot_name,
       .color = prv_set_color,

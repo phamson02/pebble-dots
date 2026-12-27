@@ -481,7 +481,7 @@ void render_chat(GContext* ctx, const ChatLayout* layout, const Message* message
                   GRect(0, PBL_IF_ROUND_ELSE(PAGE_TOP, GAP / 2), size.w, LOADING_HEIGHT),
                   SMALL_COLOR, GTextAlignmentCenter);
   }
-  if (view->needs_setup && !count && view->state == StateIdle) {
+  if (view->needs_setup && !count) {
     prv_draw_setup(ctx, size, view->picture);
     return;
   }

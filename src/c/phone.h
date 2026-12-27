@@ -9,12 +9,12 @@ typedef struct {
   void (*remove)(int32_t number);
   void (*name)(const char* name);
   void (*color)(int32_t color);
-  void (*transcript)(const char* text);
-  void (*status)(State state, const char* emoji);
-  void (*error)(const char* error);
+  void (*transcript)(int32_t turn, const char* text);
+  void (*status)(int32_t turn, State state, const char* emoji);
+  void (*error)(int32_t turn, const char* error);
   void (*history)(HistoryStatus status);
   void (*older)(bool mine, const char* text, int32_t number, time_t sent, int32_t after);
-  bool (*latest)(bool mine, const char* text, int32_t number, time_t sent, bool current);
+  bool (*latest)(int32_t turn, bool mine, const char* text, int32_t number, time_t sent);
   void (*sound)(const uint8_t* data, uint16_t length, bool first, bool last);
   void (*send_failed)(void);
   void (*history_failed)(void);

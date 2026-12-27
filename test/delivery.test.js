@@ -157,3 +157,20 @@ test('a failed receipt lookup never triggers a blind resend', async () => {
   assert.equal(c.calls.filter(x => x.method === 'POST').length, 1);
   assert.match(c.packets.at(-1).ERROR, /connection/);
 });
+
+test('a deletion that fails does not mark the pending question', async () => {
+  const c = boot(signedIn());
+  for (let i = 0; i < 20; i++) await tick();
+  c.replies.push(item(3, 'Oops'));
+  await c.poll(60000);
+  for (let i = 0; i < 20; i++) await tick();
+  c.ask(1);
+  for (let i = 0; i < 20; i++) await tick();
+  c.dropWhen(p => p.REMOVE);
+  c.replies[0].deleted_at = 'now';
+  await c.poll(2000);
+  for (let i = 0; i < 9; i++) await c.poll(300);
+  for (let i = 0; i < 20; i++) await tick();
+  assert.ok(c.attempts.some(p => p.REMOVE));
+  assert.equal(c.packets.some(p => p.ERROR), false);
+});

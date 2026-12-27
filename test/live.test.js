@@ -496,7 +496,7 @@ test('an edit to an earlier answer does not end the wait for the next one', asyn
   c.replies[0] = item(4, 'First');
   ws.event('message-update');
   await tick();
-  assert.deepEqual(c.packets.filter(p => p.TEXT === 'First').map(p => p.NUMBER), [answer]);
+  assert.deepEqual(c.packets.filter(p => p.TEXT === 'First').map(p => [p.NUMBER, p.TURN]), [[answer, 1]]);
   assert.deepEqual([c.packets.at(-1).TURN, c.packets.at(-1).STATUS], [2, 2]);
 });
 

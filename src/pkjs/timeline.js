@@ -47,17 +47,17 @@ module.exports = function timeline() {
     return true;
   }
 
-  function latest(message) {
+  function latest(message, turn) {
     let entry = byId(message.id);
     if (!entry) {
-      entry = {number: ++nextNumber};
+      entry = {number: ++nextNumber, turn};
       entries.unshift(entry);
     } else if (entry.removed || ((entry.live || entry.delivered) && sameMessage(entry.message, message))) {
       return;
     }
     entry.message = message;
     entry.live = true;
-    return entry.number;
+    return entry;
   }
 
   // Walk a page from newest to oldest. The first page starts just behind
@@ -72,7 +72,7 @@ module.exports = function timeline() {
       if (entry) {
         index = entries.indexOf(entry);
       } else {
-        entry = {number: ++nextNumber};
+        entry = {number: ++nextNumber, turn: 0};
         entries.splice(index, 0, entry);
       }
       entry.message = message;

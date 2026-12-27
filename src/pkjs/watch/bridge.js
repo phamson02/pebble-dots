@@ -96,7 +96,7 @@ module.exports = {
     const parts = packets(format(message), kind, {
       TURN: turn, NUMBER: number, TIME: message.time || 0
     });
-    return {number, send: () => enqueue(parts)};
+    return {number, turn: message.mine ? 0 : turn, send: () => enqueue(parts)};
   },
   sound(samples, index, last) {
     return enqueue([{SOUND: samples, INDEX: index, LAST: last ? 1 : 0}]);

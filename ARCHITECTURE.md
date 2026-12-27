@@ -42,7 +42,7 @@ The phone gives each server message a stable positive `NUMBER`. The watch shows 
 
 An opening page can arrive after the user has already sent a question. For example, the watch shows A B C D, followed by the question and a live answer. A page containing B C D E needs one insertion. The phone sends E with D’s number in `AFTER`. The watch inserts it between D and the question. A missing anchor means prepend. An existing number means update in place.
 
-Only an explicit deletion produces `REMOVE`. Only a verified room switch produces `CLEAR`. History can pause at an interrupted transfer while the current room continues to accept questions.
+Only an explicit deletion produces `REMOVE`. Only a verified room switch produces `CLEAR`. `READY` clears the chat as well, because message and transfer numbers start again with the phone's code. History can pause at an interrupted transfer while the current room continues to accept questions.
 
 ## Watch
 
@@ -64,6 +64,7 @@ A round screen rests only on stops. Layout decides them all: the pages of each r
 - A socket notification prompts a room read. Keep the read cursor alive when a second question is sent.
 - While waiting without a fresh typing signal, check for replies every two seconds for the first 30 seconds, then back off. Each typing signal starts a fresh five-second timer when the phone receives it. A reply clears the indicator immediately unless a follow-up has already started.
 - PebbleKit JS exposes no WebSocket ping. After a send, ten seconds without a Dot signal triggers one reconnect. A new heartbeat restarts the timer. A live reply cancels it. Quiet chats keep their socket.
+- The phone's code can restart while Dots stays open, for example when Bluetooth reconnects. `READY` starts a new session: a question from the last one is forgotten, because the phone no longer knows its request ID. Only `main.c` knows the current turn. `phone.c` passes on the turn of each packet.
 - A room switch retires the previous history loader, follower and delivery queue. Clear the old screen before loading the new room. Never reuse an old choice’s message number.
 - A transfer keeps its chunks together because the watch has one reassembly buffer. Advance history only after the watch accepts the page.
 - After changing anything in the chat, call `chat_layout`. It keeps the message being read in place, so callers never correct the position themselves.

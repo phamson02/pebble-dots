@@ -18,7 +18,7 @@ module.exports = function delivery() {
       delivering = false;
       if (transfer === unsent[0]) {
         if (!ok) {
-          watch.error(accepted, 'Reply interrupted');
+          if (transfer.turn) watch.error(transfer.turn, 'Reply interrupted');
           retry = setTimeout(deliverMessages, RESEND_MS);
           return;
         }
@@ -35,9 +35,9 @@ module.exports = function delivery() {
     status = null;
   }
 
-  function latest(message, number) {
+  function latest({message, number, turn}) {
     if (!message.mine) status = null;
-    return queue(watch.latest(message, accepted, number));
+    return queue(watch.latest(message, turn, number));
   }
 
   function queue(transfer) {

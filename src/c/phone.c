@@ -10,7 +10,6 @@ typedef enum {
 } Kind;
 
 static PhoneHandlers s_handlers;
-static int32_t s_turn;
 static char s_incoming[TEXT_SIZE];
 static int s_next_index;
 static int32_t s_transfer;
@@ -19,7 +18,6 @@ static int32_t s_last_new;
 
 bool phone_ask(int32_t turn, const char* text, int32_t reply_to) {
   DictionaryIterator* iter;
-  s_turn = turn;
   if (app_message_outbox_begin(&iter) != APP_MSG_OK) return false;
   if (text[0]) {
     dict_write_cstring(iter, MESSAGE_KEY_QUESTION, text);
@@ -79,7 +77,7 @@ static void prv_receive_sound(DictionaryIterator* iter, const Tuple* sound) {
   s_handlers.sound(sound->value->data, sound->length, index->value->int32 == 0, last->value->int32);
 }
 
-static void prv_receive_chunk(DictionaryIterator* iter, Kind kind, bool current) {
+static void prv_receive_chunk(DictionaryIterator* iter, Kind kind, int32_t turn) {
   const Tuple* text = dict_find(iter, MESSAGE_KEY_TEXT);
   const Tuple* index = dict_find(iter, MESSAGE_KEY_INDEX);
   const Tuple* last = dict_find(iter, MESSAGE_KEY_LAST);
@@ -99,8 +97,8 @@ static void prv_receive_chunk(DictionaryIterator* iter, Kind kind, bool current)
     s_next_index = 0;
   }
   if (id != s_transfer || index->value->int32 != s_next_index) {
-    if (answer && current && index->value->int32 > s_next_index) {
-      s_handlers.error("Reply interrupted");
+    if (answer && index->value->int32 > s_next_index) {
+      s_handlers.error(turn, "Reply interrupted");
     }
     return;
   }
@@ -110,7 +108,7 @@ static void prv_receive_chunk(DictionaryIterator* iter, Kind kind, bool current)
     return;
   }
   if (new) {
-    if (s_handlers.latest(!answer, s_incoming, number->value->int32, sent->value->int32, current)) {
+    if (s_handlers.latest(turn, !answer, s_incoming, number->value->int32, sent->value->int32)) {
       s_last_new = id;
     }
   } else {
@@ -122,7 +120,9 @@ static void prv_receive_chunk(DictionaryIterator* iter, Kind kind, bool current)
 }
 
 static void prv_inbox_received(DictionaryIterator* iter, void* context) {
+  // The phone's code can restart while Dots stays open. Its transfer numbers then start again.
   if (dict_find(iter, MESSAGE_KEY_READY)) {
+    s_last_older = s_last_new = 0;
     const Tuple* ios = dict_find(iter, MESSAGE_KEY_IOS);
     s_handlers.ready(ios && ios->value->int32 == 1);
   }
@@ -133,22 +133,21 @@ static void prv_inbox_received(DictionaryIterator* iter, void* context) {
   if (name) s_handlers.name(name->value->cstring);
   const Tuple* color = dict_find(iter, MESSAGE_KEY_COLOR);
   if (color) s_handlers.color(color->value->int32);
-  const Tuple* turn = dict_find(iter, MESSAGE_KEY_TURN);
-  const bool current = !turn || turn->value->int32 == s_turn;
+  const Tuple* turn_tuple = dict_find(iter, MESSAGE_KEY_TURN);
+  const int32_t turn = turn_tuple ? turn_tuple->value->int32 : 0;
   const Tuple* kind = dict_find(iter, MESSAGE_KEY_KIND);
-  if (kind) prv_receive_chunk(iter, kind->value->int32, current);
-  if (!current) return;
+  if (kind) prv_receive_chunk(iter, kind->value->int32, turn);
   const Tuple* question = dict_find(iter, MESSAGE_KEY_QUESTION);
-  if (turn && question && question->type == TUPLE_CSTRING) {
-    s_handlers.transcript(question->value->cstring);
+  if (question && question->type == TUPLE_CSTRING) {
+    s_handlers.transcript(turn, question->value->cstring);
   }
   const Tuple* status = dict_find(iter, MESSAGE_KEY_STATUS);
-  if (turn && status) {
+  if (status) {
     const Tuple* emoji = dict_find(iter, MESSAGE_KEY_EMOJI);
-    s_handlers.status(status->value->int32, emoji ? emoji->value->cstring : "");
+    s_handlers.status(turn, status->value->int32, emoji ? emoji->value->cstring : "");
   }
   const Tuple* error = dict_find(iter, MESSAGE_KEY_ERROR);
-  if (error) s_handlers.error(error->value->cstring);
+  if (error) s_handlers.error(turn, error->value->cstring);
   const Tuple* more = dict_find(iter, MESSAGE_KEY_MORE);
   if (more) s_handlers.history(more->value->int32);
   const Tuple* sound = dict_find(iter, MESSAGE_KEY_SOUND);

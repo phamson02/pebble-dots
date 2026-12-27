@@ -388,14 +388,18 @@ bool chat_at_end(void) {
 
 static void prv_give_up(void* context) {
   s_limit_timer = NULL;
-  chat_fail("No reply from your phone");
+  if (s_state == StateFollowup) {
+    chat_set_state(StateIdle);
+  } else {
+    chat_fail("No reply from your phone");
+  }
 }
 
 void chat_set_state(State state) {
   const bool at_end = chat_at_end();
   s_state = state;
   cancel_timer(&s_limit_timer);
-  if (chat_waiting()) {
+  if (chat_waiting() || state == StateFollowup) {
     const uint32_t limit = state == StateTranscribing ? TRANSCRIBE_LIMIT_MS
                            : state == StateSending    ? SEND_LIMIT_MS
                                                       : ANSWER_LIMIT_MS;
