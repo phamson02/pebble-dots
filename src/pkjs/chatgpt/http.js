@@ -1,4 +1,4 @@
-const SETUP = 'Reconnect to ChatGPT';
+const SETUP = 'Open Dots settings in Pebble';
 const OFFLINE = 'Check your phone connection';
 const TEMPORARY = 'ChatGPT is temporarily unavailable';
 const SEND_TIMEOUT = new Error('Message timed out');
@@ -15,8 +15,8 @@ function httpError(status) {
   if (status === 401) return SETUP;
   if (status === 429) return 'ChatGPT rate limit. Try later';
   if (status === 403) return 'ChatGPT blocked the request';
-  if (status === 408 || status === 500) return TEMPORARY;
-  if (!status || status >= 502) return OFFLINE;
+  if (!status) return OFFLINE;
+  if (status === 408 || status >= 500) return TEMPORARY;
   if (status < 200 || status >= 300) return 'ChatGPT is unavailable';
 }
 

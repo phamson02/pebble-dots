@@ -13,7 +13,7 @@ static GFont s_font;
 static void prv_draw(Layer* layer, GContext* ctx) {
   const Page page = page_moving(0, scroll_rest(&s_scroll), scroll_top(&s_scroll));
   graphics_context_set_text_color(ctx, GColorBlack);
-  flow_text(ctx, page, s_text, s_font, PAGE_TOP, 0);
+  flow_text(ctx, page, s_text, s_font, PAGE_TOP, 0, GTextAlignmentLeft);
   flow_mask(ctx, scroll_top(&s_scroll));
 }
 
@@ -36,7 +36,8 @@ static void prv_load(Window* window) {
   Layer* root = window_get_root_layer(window);
   const GSize size = layer_get_bounds(root).size;
 
-  int16_t height = flow_text(NULL, page_at(0), s_text, s_font, PAGE_TOP, 0) + 2 * GAP;
+  int16_t height = flow_text(NULL, page_at(0), s_text, s_font, PAGE_TOP, 0, GTextAlignmentLeft) +
+                   PBL_IF_ROUND_ELSE(0, 2 * GAP);
 #ifdef PBL_ROUND
   height = (height - 1) / PAGE_HEIGHT * PAGE_HEIGHT + size.h;
 #endif

@@ -1,4 +1,4 @@
-const {SETUP} = require('./chatgpt/session');
+const mark = require('./profile');
 const settings = require('./settings');
 const watch = require('./watch/bridge');
 const {History} = watch;
@@ -17,6 +17,7 @@ module.exports = function history(client, timeline, chat) {
     if (!pending.length) return Promise.resolve(true);
     const entry = pending[0];
     const {message, number} = entry;
+    if (message.reaction) mark('history_reaction');
     return watch.older(message, number, timeline.olderNeighbor(entry)).then(ok => {
       entry.sent = message;
       entry.delivered = ok;
@@ -29,9 +30,13 @@ module.exports = function history(client, timeline, chat) {
   function showPreview(room) {
     const last = settings.savedRecent();
     if (!last || last.room !== room.id || !last.turns.length) return;
+    mark('preview');
     const saved = timeline.merge(last.turns);
     preview = deliver(saved.pending).then(ok => {
-      if (!stopped && ok && loading) watch.history(History.MORE);
+      if (!stopped && ok && loading) {
+        mark('preview_ack');
+        watch.history(History.MORE);
+      }
     });
   }
 
@@ -44,6 +49,7 @@ module.exports = function history(client, timeline, chat) {
     return deliver(page.pending).then(ok => {
       if (stopped) return;
       if (!ok) return finish(History.FAILED);
+      mark('history_ack');
       const opening = !oldest;
       oldest = page.oldest || oldest;
       before = page.before;
@@ -76,10 +82,8 @@ module.exports = function history(client, timeline, chat) {
       page = Object.assign(history, timeline.merge(history.turns, before));
       chat.save();
       return deliverPage();
-    }).catch(error => {
-      if (stopped) return;
-      if (error === SETUP) return chat.expired();
-      finish(History.FAILED);
+    }).catch(() => {
+      if (!stopped) finish(History.FAILED);
     });
   }
 

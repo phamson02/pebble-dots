@@ -155,5 +155,91 @@ test('a failed receipt lookup never triggers a blind resend', async () => {
   await tick();
   await c.poll(8500);
   assert.equal(c.calls.filter(x => x.method === 'POST').length, 1);
-  assert.match(c.packets.at(-1).ERROR, /connection/);
+  assert.match(c.packets.at(-1).ERROR, /temporarily/);
+});
+
+test('a deletion that fails does not mark the pending question', async () => {
+  const c = boot(signedIn());
+  for (let i = 0; i < 20; i++) await tick();
+  c.replies.push(item(3, 'Oops'));
+  await c.poll(60000);
+  for (let i = 0; i < 20; i++) await tick();
+  c.ask(1);
+  for (let i = 0; i < 20; i++) await tick();
+  c.dropWhen(p => p.REMOVE);
+  c.replies[0].deleted_at = 'now';
+  await c.poll(2000);
+  for (let i = 0; i < 9; i++) await c.poll(300);
+  for (let i = 0; i < 20; i++) await tick();
+  assert.ok(c.attempts.some(p => p.REMOVE));
+  assert.equal(c.packets.some(p => p.ERROR), false);
+});
+
+test('a question ChatGPT saved is found again, whatever error came back', async () => {
+  for (const status of [0, 408, 500, 503]) {
+    const c = boot(signedIn(), req => {
+      if (req.method !== 'POST') return;
+      req.status = status;
+      c.history.unshift({...item(3, 'Question', true), request_id: req.body.request_id});
+    });
+    await tick();
+    c.ask(1);
+    await tick();
+    assert.equal(c.packets.some(p => p.ERROR), false);
+    assert.equal(c.packets.at(-1).STATUS, 4);
+  }
+});
+
+test('only a phone without a connection is told to check it', async () => {
+  for (const [status, message] of [[0, /connection/], [500, /temporarily/], [502, /temporarily/], [503, /temporarily/]]) {
+    const c = boot(signedIn(), req => { if (req.method === 'POST') req.status = status; });
+    await tick();
+    c.ask(1);
+    await tick();
+    assert.match(c.packets.at(-1).ERROR, message);
+  }
+});
+
+test('a late retry of a superseded turn cannot post again or steal the current wait', async () => {
+  const c = boot(signedIn());
+  await tick();
+  c.ask(1, 'First');
+  await tick();
+  c.ask(2, 'Second');
+  await tick();
+  c.ask(1, 'First');
+  await tick();
+  assert.deepEqual(c.calls.filter(r => r.method === 'POST').map(r => r.body.content.text), ['First', 'Second']);
+  c.replies.push(item(5, 'Current'));
+  c.receive({REFRESH: 2});
+  await tick();
+  assert.deepEqual([c.packets.at(-1).TURN, c.packets.at(-1).TEXT], [2, 'Current']);
+});
+
+test('Select retries an unconfirmed send, resumes a confirmed wait and replays the reply', async () => {
+  const posts = [];
+  const c = boot(signedIn(), req => {
+    if (req.method !== 'POST') return;
+    posts.push(req.body);
+    if (posts.length === 1) req.status = 429;
+  });
+  await tick();
+  c.ask(1, 'Original');
+  c.ask(1);
+  await tick();
+  assert.equal(posts.length, 1);
+  assert.match(c.packets.at(-1).ERROR, /rate limit/);
+  c.ask(1);
+  await tick();
+  assert.deepEqual(posts[1], posts[0]);
+  c.replies.push(item(4, 'Here'));
+  c.ask(1);
+  await tick();
+  assert.equal(c.packets.at(-1).TEXT, 'Here');
+  const calls = c.calls.length;
+  c.ask(1);
+  await tick();
+  assert.equal(c.calls.length, calls);
+  assert.equal(posts.length, 2);
+  assert.equal(c.packets.filter(p => p.TEXT === 'Here').length, 2);
 });

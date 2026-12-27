@@ -17,7 +17,7 @@ Dots for Pebble has no server of its own. Its developer receives no data from it
 
 **Removing your data**
 
-Tap **Disconnect** in Settings to delete your sign-in, your Dot's details, the saved messages and your answer settings from your phone. Close Dots on the watch to clear the open conversation. Messages stay in your ChatGPT account until you delete them there.
+Tap **Disconnect** in Settings to delete your sign-in, your Dot's details, the saved messages and your answer settings from your phone. If OpenAI ends the sign-in instead, the answer settings stay. Close Dots on the watch to clear the open conversation. Messages stay in your ChatGPT account until you delete them there.
 
 Disconnect also asks OpenAI to cancel the sign-in. If your phone is offline, that request may not arrive.
 

@@ -230,7 +230,7 @@ test('after a failed send, messages keep arriving and the question is not shown 
   await tick();
   c.ask(1);
   await tick();
-  assert.match(c.packets.at(-1).ERROR, /connection/);
+  assert.match(c.packets.at(-1).ERROR, /temporarily/);
   c.replies.push({...item(4, 'Question', true), request_id: sent}, item(5, 'It did arrive'));
   c.sockets[0].event('message-add');
   await tick();
@@ -496,7 +496,7 @@ test('an edit to an earlier answer does not end the wait for the next one', asyn
   c.replies[0] = item(4, 'First');
   ws.event('message-update');
   await tick();
-  assert.deepEqual(c.packets.filter(p => p.TEXT === 'First').map(p => p.NUMBER), [answer]);
+  assert.deepEqual(c.packets.filter(p => p.TEXT === 'First').map(p => [p.NUMBER, p.TURN]), [[answer, 1]]);
   assert.deepEqual([c.packets.at(-1).TURN, c.packets.at(-1).STATUS], [2, 2]);
 });
 
@@ -515,8 +515,229 @@ test('a failed question stays failed when the answer to an earlier one arrives',
   ws.event('message-add');
   await tick();
   assert.deepEqual(c.packets.filter(p => p.TEXT === 'First').map(p => p.TURN), [1]);
+  assert.equal(c.packets.find(p => p.TEXT === 'First').AFTER, undefined);
   fail = false;
   c.ask(2);
   await tick();
   assert.deepEqual([c.packets.at(-1).TURN, c.packets.at(-1).STATUS], [2, 2]);
+});
+
+test('messages arrive after a question that failed before the opening history', async () => {
+  let opening;
+  const c = boot(signedIn(), req => {
+    if (req.path.endsWith('limit=8')) {
+      req.stalled = true;
+      opening = req;
+    }
+    if (req.method === 'POST') req.status = 429;
+  }, true);
+  await tick();
+  c.sockets[0].subscribe();
+  c.ask(1);
+  await tick();
+  opening.responseText = JSON.stringify({items: c.history});
+  opening.onload();
+  await tick();
+  c.replies.push(item(4, 'Reminder'));
+  c.sockets[0].event('message-add');
+  await tick();
+  assert.equal(c.packets.at(-1).TEXT, 'Reminder');
+});
+
+test('an answer that comes before the next question is sent is not lost while history loads', async () => {
+  const held = [];
+  const c = boot(signedIn(), req => {
+    if (!req.path.endsWith('limit=8') && req.method !== 'POST') return;
+    req.stalled = true;
+    held.push(req);
+  }, true);
+  const finish = (req, result) => {
+    req.responseText = JSON.stringify(result);
+    req.onload();
+    return tick();
+  };
+  await tick();
+  c.sockets[0].subscribe();
+  c.ask(1, 'One');
+  await tick();
+  c.ask(2, 'Two');
+  await tick();
+  const [opening, first, second] = held;
+  const one = {...item(3, 'One', true), request_id: first.body.request_id};
+  const two = {...item(5, 'Two', true), request_id: second.body.request_id};
+  await finish(first, one);
+  c.replies.push(one, item(4, 'First answer'), two);
+  await finish(second, two);
+  await finish(opening, {items: [two, item(4, 'First answer'), one, ...c.history]});
+  assert.match(c.calls.at(-1).path, /after=3$/);
+  assert.deepEqual(c.packets.filter(p => p.TEXT === 'First answer').map(p => p.TURN), [1]);
+  c.replies.push(item(6, 'Second answer'));
+  c.receive({REFRESH: 2});
+  await tick();
+  assert.deepEqual(c.packets.filter(p => p.TEXT === 'Second answer').map(p => p.TURN), [2]);
+});
+
+test('a reply before the second receipt does not end the second wait', async () => {
+  const questions = [];
+  const c = boot(signedIn(), req => {
+    if (req.method !== 'POST') return;
+    const question = {...item(questions.length ? 5 : 3, req.body.content.text, true), request_id: req.body.request_id};
+    questions.push(question);
+    return question;
+  });
+  await tick();
+  c.ask(1, 'One');
+  await tick();
+  c.ask(2, 'Two');
+  await tick();
+  c.replies.push(questions[0], item(4, 'First'), questions[1]);
+  await c.poll();
+  assert.deepEqual(c.packets.filter(p => p.TEXT === 'First').map(p => p.TURN), [1]);
+  assert.deepEqual([c.packets.at(-1).TURN, c.packets.at(-1).STATUS], [2, 4]);
+  c.replies.push(item(6, 'Second'));
+  await c.poll();
+  assert.deepEqual(c.packets.filter(p => p.TEXT === 'Second').map(p => p.TURN), [2]);
+  assert.equal(questions.length, 2);
+});
+
+async function overlapReadWithSecondSend() {
+  let pause = false;
+  let held;
+  const c = await startLive(req => {
+    if (pause && req.path.includes('&after=')) {
+      pause = false;
+      req.stalled = true;
+      held = req;
+    }
+  });
+  pause = true;
+  await c.poll();
+  c.ask(2, 'Second');
+  await tick();
+  return {c, held};
+}
+
+test('a read in flight keeps its question when the next send finishes first', async () => {
+  const {c, held} = await overlapReadWithSecondSend();
+  held.responseText = JSON.stringify({items: [item(4, 'First')]});
+  held.onload();
+  await tick();
+  assert.deepEqual(c.packets.filter(p => p.TEXT === 'First').map(p => [p.TURN, p.AFTER]), [[1, -1]]);
+  c.replies.push(item(6, 'Second'));
+  await c.poll();
+  assert.equal(c.packets.at(-1).TEXT, 'Second');
+});
+
+test('a failed read from the previous question cannot fail the new wait', async () => {
+  const {c, held} = await overlapReadWithSecondSend();
+  held.status = 429;
+  held.onload();
+  await tick();
+  assert.equal(c.packets.some(p => p.ERROR), false);
+  c.replies.push(item(6, 'Second answer'));
+  await c.poll();
+  assert.equal(c.packets.at(-1).TURN, 2);
+  assert.equal(c.packets.at(-1).TEXT, 'Second answer');
+});
+
+test('a failed opening is tried again when live updates connect', async () => {
+  let offline = true;
+  const room = {id: 'r', member: 'dot', name: 'Juniper', color: 'coral'};
+  const c = boot(signedIn().set('dots.room', JSON.stringify(room)), req => { if (offline) req.status = 0; }, true);
+  await tick();
+  assert.equal(c.packets.at(-1).MORE, -1);
+  offline = false;
+  await c.poll(2000);
+  c.sockets[0].subscribe();
+  await tick();
+  assert.equal(c.packets.at(-1).MORE, 0);
+  c.replies.push(item(4, 'Reminder'));
+  c.sockets[0].event('message-add');
+  await tick();
+  assert.equal(c.packets.at(-1).TEXT, 'Reminder');
+});
+
+test('one failed check does not end the wait, whatever the outage looks like', async () => {
+  for (const status of [0, 408, 500, 502, 503]) {
+    let fail = false;
+    const c = await startLive(req => { if (fail) req.status = status; });
+    fail = true;
+    await c.poll();
+    fail = false;
+    c.replies.push(item(4, 'Answer'));
+    await c.poll();
+    assert.equal(c.packets.at(-1).TEXT, 'Answer');
+    assert.equal(c.packets.some(p => p.ERROR), false);
+  }
+});
+
+test('an edit past the cut still changes what Read aloud says', async () => {
+  const c = boot(signedIn(), undefined, true);
+  await tick();
+  c.sockets[0].subscribe();
+  await tick();
+  c.replies.push(item(4, 'x'.repeat(3100)));
+  c.sockets[0].event('message-add');
+  await tick();
+  c.replies[0] = item(4, 'x'.repeat(3100) + ' end');
+  c.sockets[0].event('message-update');
+  await tick();
+  c.speak(c.packets.at(-1).NUMBER);
+  await tick();
+  assert.match(c.calls.at(-1).body.message_parts[0], / end$/);
+});
+
+test('a watch question edited elsewhere keeps its original turn without a request ID', async () => {
+  const c = boot(signedIn());
+  await tick();
+  c.ask(1, 'Hello');
+  await tick();
+  c.replies.push({...item(3, 'Hello again', true), id: 'q'});
+  await c.poll();
+  const edit = c.packets.find(p => p.TEXT === 'Hello again');
+  assert.deepEqual([edit.NUMBER, edit.TURN], [-1, 1]);
+});
+
+test('three consecutive failed reads end the wait without losing a late reply', async () => {
+  let offline = false;
+  const c = await startLive(req => { if (offline) req.status = 503; });
+  offline = true;
+  await c.poll();
+  await c.poll();
+  assert.ok(!c.packets.some(p => p.ERROR));
+  await c.poll();
+  assert.match(c.packets.at(-1).ERROR, /temporarily/);
+  offline = false;
+  c.replies.push(item(4, 'Late reply'));
+  await c.poll(60000);
+  assert.equal(c.packets.at(-1).TEXT, 'Late reply');
+});
+
+test('an earlier answer goes above a question that is still being sent', async () => {
+  let post;
+  const c = boot(signedIn(), req => {
+    if (req.method !== 'POST') return;
+    if (req.body.content.text === 'Two') {
+      req.stalled = true;
+      post = req;
+    }
+    return {id: '3', request_id: req.body.request_id};
+  }, true);
+  await tick();
+  c.sockets[0].subscribe();
+  await tick();
+  c.ask(1, 'One');
+  await tick();
+  c.ask(2, 'Two');
+  await tick();
+  c.replies.push(item(4, 'First'));
+  c.sockets[0].event('message-add');
+  await tick();
+  const first = c.packets.find(p => p.TEXT === 'First');
+  assert.deepEqual([first.TURN, first.AFTER], [1, -1]);
+  post.responseText = JSON.stringify({id: '5', request_id: post.body.request_id});
+  post.onload();
+  await tick();
+  assert.deepEqual(JSON.parse(c.storage.get('dots.recent')).turns.map(turn => turn.text),
+    ['Two', 'First', 'One', 'Hello']);
 });

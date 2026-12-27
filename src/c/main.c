@@ -1,102 +1,28 @@
 #include "chat.h"
 #include "phone.h"
+#include "profile.h"
+#include "question.h"
 #include "recorder.h"
 #include "sound.h"
 #include "theme.h"
-#include "util.h"
 #include "voice.h"
 
 #define GLANCE_SIZE 64
-#define SEND_TRIES 10
-#define SEND_RETRY_MS 500
-#define REFRESH_MS 10000
-#define REFRESH_LIMIT 30
 #define CONNECTED_KEY 1
 
 static Window* s_window;
-static AppTimer* s_retry_timer;
-static AppTimer* s_refresh_timer;
-static int32_t s_turn;
-static char s_question[QUESTION_SIZE];
-static int32_t s_reply_to;
 static char s_dot_name[GLANCE_SIZE];
-static int s_tries_left;
-static int s_refreshes_left;
-static bool s_phone_is_ios;
-
-static void prv_send_question(void* context);
-
-// Send a message to nudge the iOS app when phone-side polling is paused.
-static void prv_refresh(void* context) {
-  s_refresh_timer = NULL;
-  if (!chat_waiting() || !s_refreshes_left) return;
-  s_refreshes_left--;
-  if (!voice_open() && !recorder_busy()) phone_refresh(s_turn);
-  if (s_refreshes_left) s_refresh_timer = app_timer_register(REFRESH_MS, prv_refresh, NULL);
-}
-
-static void prv_retry(void) {
-  if (--s_tries_left > 0) {
-    s_retry_timer = app_timer_register(SEND_RETRY_MS, prv_send_question, NULL);
-  } else {
-    chat_fail("Can't reach your phone");
-  }
-}
-
-static void prv_send_question(void* context) {
-  s_retry_timer = NULL;
-  if (!chat_sending()) return;
-  if (!phone_ask(s_turn, s_question, s_reply_to)) {
-    prv_retry();
-  } else if (s_phone_is_ios && !s_refresh_timer && s_refreshes_left) {
-    s_refresh_timer = app_timer_register(REFRESH_MS, prv_refresh, NULL);
-  }
-}
-
-static void prv_send_failed(void) {
-  if (chat_sending()) prv_retry();
-}
+static bool s_named;
 
 static void prv_history_failed(void) { chat_finish_history(HistoryFailed); }
 
-static void prv_phone_ready(bool is_ios) {
-  s_phone_is_ios = is_ios;
-  if (!is_ios) cancel_timer(&s_refresh_timer);
-  recorder_phone_ready();
-}
-
-static void prv_start_sending(State state) {
-  vibes_short_pulse();
-  s_tries_left = SEND_TRIES;
-  cancel_timer(&s_refresh_timer);
-  s_refreshes_left = REFRESH_LIMIT;
-  chat_set_state(state);
-}
-
-static void prv_ask(void) {
-  prv_start_sending(StateSending);
-  prv_send_question(NULL);
-}
-
-static void prv_recording_sent(void) { prv_send_question(NULL); }
-
 static void prv_send_recording(void) {
-  if (!voice_send()) return;
-  cancel_timer(&s_retry_timer);
-  s_turn++;
-  s_question[0] = '\0';
-  s_reply_to = 0;
-  prv_start_sending(StateTranscribing);
-  recorder_flush(prv_recording_sent);
+  if (voice_send()) question_recorded();
 }
 
 static void prv_reply(const char* text, int32_t number) {
   sound_stop();
-  s_turn++;
-  snprintf(s_question, sizeof(s_question), "%s", text);
-  s_reply_to = number;
-  chat_add_question(s_question, s_turn);
-  prv_ask();
+  question_reply(text, number);
 }
 
 static void prv_set_connected(bool connected) {
@@ -104,25 +30,25 @@ static void prv_set_connected(bool connected) {
     persist_write_bool(CONNECTED_KEY, connected);
   }
   if (!connected) voice_close();
-  chat_set_needs_setup(!connected);
+  question_set_connected(connected);
 }
 
 static void prv_read_aloud(int32_t number) {
-  sound_stop();
-  if (number) vibes_short_pulse();
-  phone_speak(number);
+  if (!number) {
+    sound_cancel();
+  } else if (sound_read(number)) {
+    vibes_short_pulse();
+  }
 }
 
-static void prv_sound(const uint8_t* data, uint16_t length, bool first, bool last) {
-  if (!voice_open() && !recorder_busy()) sound_receive(data, length, first, last);
+static void prv_sound(int32_t reading, const uint8_t* data, uint16_t length, bool first,
+                      bool last) {
+  if (!voice_open() && !recorder_busy()) sound_receive(reading, data, length, first, last);
 }
 
 static void prv_listen(void) {
-  if (sound_playing()) prv_read_aloud(0);
-  if (chat_state() == StateFailed) {
-    chat_set_state(StateIdle);
-  }
-  s_question[0] = '\0';
+  sound_cancel();
+  question_listen();
   voice_start();
   chat_collapse();
 }
@@ -145,44 +71,12 @@ static void prv_set_dot_name(const char* name) {
   }
   memcpy(s_dot_name, name, length);
   s_dot_name[length] = '\0';
+  s_named = true;
 }
 
 static void prv_set_color(int32_t color) {
   theme_set(color);
   layer_mark_dirty(window_get_root_layer(s_window));
-}
-
-static bool prv_latest(bool mine, const char* text, int32_t number, time_t sent, bool current) {
-  if (!chat_show_latest(mine, text, number, sent, current, voice_open())) return false;
-  if (!mine && current) {
-    cancel_timer(&s_refresh_timer);
-    s_question[0] = '\0';
-  }
-  return true;
-}
-
-static void prv_transcript(const char* text) {
-  if (s_question[0] || chat_state() != StateTranscribing) return;
-  if (strlen(text) >= sizeof(s_question) || !chat_add_question(text, s_turn)) {
-    chat_fail("Could not display question");
-    return;
-  }
-  strcpy(s_question, text);
-  chat_set_state(StateSending);
-}
-
-static void prv_status(State next, const char* emoji) {
-  chat_set_emoji(emoji);
-  if (chat_waiting() && (next == StateSent || next == StateTyping || next == StatePolling)) {
-    chat_set_state(next);
-  } else if ((chat_state() == StateIdle && next == StateFollowup) ||
-             (chat_state() == StateFollowup && next == StateIdle)) {
-    chat_set_state(next);
-  }
-}
-
-static void prv_error(const char* error) {
-  if (s_question[0] || chat_waiting()) chat_fail(error);
 }
 
 static void prv_history(HistoryStatus status) {
@@ -193,11 +87,9 @@ static void prv_history(HistoryStatus status) {
 static void prv_select_click(ClickRecognizerRef recognizer, void* context) {
   if (voice_open()) {
     prv_send_recording();
-  } else if (chat_state() != StateFailed) {
+  } else if (question_display() != StateFailed) {
     chat_open_selected();
-  } else if (s_question[0]) {
-    prv_ask();
-  } else {
+  } else if (!chat_needs_setup() && !question_retry()) {
     prv_listen();
   }
 }
@@ -205,7 +97,7 @@ static void prv_select_click(ClickRecognizerRef recognizer, void* context) {
 static void prv_select_hold(ClickRecognizerRef recognizer, void* context) {
   if (voice_open()) {
     prv_select_click(recognizer, context);
-  } else if (!chat_sending() && !chat_needs_setup()) {
+  } else if (!question_sending() && !chat_needs_setup()) {
     prv_listen();
   }
 }
@@ -246,21 +138,25 @@ static void prv_init(void) {
                                            .unload = prv_window_unload,
                                        });
   window_stack_push(s_window, false);
+  profile_once(WindowLoaded);
 
   phone_open((PhoneHandlers){
-      .ready = prv_phone_ready,
-      .clear = chat_clear,
+      .ready = question_ready,
+      .clear = question_clear,
       .remove = chat_remove,
       .name = prv_set_dot_name,
       .color = prv_set_color,
-      .transcript = prv_transcript,
-      .status = prv_status,
-      .error = prv_error,
+      .transcript = question_transcript,
+      .status = question_status,
+      .read_receipt = question_read,
+      .reaction = question_reaction,
+      .error = question_error,
       .history = prv_history,
       .older = chat_show_history,
-      .latest = prv_latest,
+      .latest = question_latest,
       .sound = prv_sound,
-      .send_failed = prv_send_failed,
+      .reading_ended = sound_ended,
+      .send_failed = question_send_failed,
       .history_failed = prv_history_failed,
       .packet_done = recorder_packet_done,
   });
@@ -268,19 +164,19 @@ static void prv_init(void) {
   if (persist_read_bool(CONNECTED_KEY)) {
     prv_listen();
   } else {
-    chat_set_needs_setup(true);
+    question_set_connected(false);
   }
 }
 
 static void prv_deinit(void) {
-  app_glance_reload(prv_update_glance, NULL);
-  cancel_timer(&s_retry_timer);
-  cancel_timer(&s_refresh_timer);
+  if (s_named) app_glance_reload(prv_update_glance, NULL);
+  question_cancel_timers();
   voice_close();
   window_destroy(s_window);
 }
 
 int main(void) {
+  profile_start();
   prv_init();
   app_event_loop();
   prv_deinit();

@@ -44,11 +44,13 @@ The [privacy policy](PRIVACY.md) explains what Dots stores and sends.
 
 Dots listens as soon as you open it. Press **Select** to send, or **Back** to read the chat instead. Hold **Select** to talk again. Press **Select** on a reply to hear it read aloud. Pebble Round 2 has no speaker, so there **Select** opens a shortened reply in full. Tap a suggested response to send it, or move to it with **Down** and press **Select**. Dots takes its color from your Dot.
 
+**Sent** means ChatGPT accepted your message. **Read** appears when your Dot's read receipt covers it. Typing dots can come and go independently. If your Dot responds with a reaction, the emoji appears under your message, like a reply, and the watch buzzes. A text reply can still follow.
+
 For shorter answers, turn on **Watch-friendly answers** in Settings and tap **Teach my Dot** once. You can read and edit the message it sends first. Your questions then end with ⌚, which tells your Dot to answer for a small screen.
 
 ## Build
 
-You need the Pebble SDK (tested with 4.44), Node.js 22 or newer, and `unzip`.
+You need the Pebble SDK (tested with 4.44), Node.js 22 or newer, `unzip`, and GCC or Clang on Linux for the tests of the watch code.
 
 ```sh
 git clone https://github.com/phamson02/pebble-dots.git

@@ -1,9 +1,8 @@
 const {format, checkTranscript} = require('./format');
-const {limits, byteLength, cutBytes} = require('./limits');
+const {cut, byteLength} = require('./limits');
 const colors = require('../colors');
 
 const CHUNK_SIZE = 400;
-const MAX_REPLY = 3000;
 const SEND_ATTEMPTS = 10;
 const RETRY_MS = 300;
 
@@ -34,16 +33,7 @@ function enqueue(packets) {
   return outbox;
 }
 
-function cut(text, length) {
-  if (text.length <= length) return text;
-  return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, '');
-}
-
 function packets(text, kind, extra) {
-  const size = limits().reply;
-  if (text.length > MAX_REPLY || byteLength(text) > size) {
-    text = cutBytes(cut(text, MAX_REPLY), size) + '…\n\n(More in ChatGPT)';
-  }
   const id = ++transfer;
   const result = [];
   while (text.length) {
@@ -57,6 +47,18 @@ function packets(text, kind, extra) {
   return result;
 }
 
+// Keep a complete emoji in the watch's 16-byte buffer. A very long joined
+// sequence falls back to its first symbol rather than a broken UTF-8 string.
+function symbol(emoji) {
+  return byteLength(emoji) <= 15 ? emoji : Array.from(emoji)[0];
+}
+
+function messageParts(message, kind, extra) {
+  const parts = packets(format(message), kind, extra);
+  if (message.mine) parts[parts.length - 1].REACTION = symbol(message.reaction || '');
+  return parts;
+}
+
 module.exports = {
   History,
   checkTranscript,
@@ -65,6 +67,11 @@ module.exports = {
     return enqueue([{READY: 1, IOS: Number(isIOS)}]);
   },
   remove(number) { return enqueue([{REMOVE: number}]); },
+  read(turn) { return enqueue([{TURN: turn, READ: 1}]); },
+  reaction(number, emoji, turn) {
+    const packet = {NUMBER: number, REACTION: symbol(emoji), TURN: turn};
+    return {number, turn, reaction: true, send: () => enqueue([packet])};
+  },
   clear() { return enqueue([{CLEAR: 1}]); },
   transcript(turn, text) { return enqueue([{TURN: turn, QUESTION: text}]); },
   dot(room) {
@@ -87,18 +94,33 @@ module.exports = {
   error(turn, text) { return enqueue([{TURN: turn, ERROR: text}]); },
   older(message, number, after) {
     const kind = message.mine ? Kind.QUESTION : Kind.REPLY;
-    return enqueue(packets(format(message), kind, {
+    return enqueue(messageParts(message, kind, {
       NUMBER: number, AFTER: after, TIME: message.time || 0
     }));
   },
-  latest(message, turn, number) {
+  latest(entry) {
+    const {message, turn, number} = entry;
     const kind = message.mine ? Kind.NEW_QUESTION : Kind.NEW_REPLY;
-    const parts = packets(format(message), kind, {
+    const parts = messageParts(message, kind, {
       TURN: turn, NUMBER: number, TIME: message.time || 0
     });
-    return {number, send: () => enqueue(parts)};
+    // Only a different, acknowledged version makes this an edit. Select replays the same version.
+    function deliver() {
+      const last = parts[parts.length - 1];
+      if (entry.delivered && entry.sent !== message) last.EDIT = 1;
+      else if (entry.after !== undefined) last.AFTER = entry.after;
+      return enqueue(parts).then(ok => {
+        if (ok) {
+          entry.sent = message;
+          entry.delivered = true;
+        }
+        return ok;
+      });
+    }
+    return {number, turn: message.mine ? 0 : turn, send: deliver};
   },
-  sound(samples, index, last) {
-    return enqueue([{SOUND: samples, INDEX: index, LAST: last ? 1 : 0}]);
-  }
+  sound(reading, samples, index, last) {
+    return enqueue([{READING: reading, TRANSFER: ++transfer, SOUND: samples, INDEX: index, LAST: last ? 1 : 0}]);
+  },
+  endReading(reading, failed) { return enqueue([{READING: reading, SPEAK: failed ? 1 : 0}]); }
 };

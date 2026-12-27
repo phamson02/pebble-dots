@@ -51,7 +51,8 @@ test('a silent subscription recovers the reply by polling, then renews without r
   await tick();
   assert.equal(c.packets.filter(p => p.TEXT === 'Missed notification').length, 1);
   assert.equal(c.calls.filter(r => r.method === 'POST').length, 1);
-  assert.deepEqual(c.logs, ['Dots live updates connected', 'Dots using polling', 'Dots live updates connected']);
+  assert.deepEqual(c.logs.filter(line => !line.startsWith('Dots timing js ')),
+    ['Dots live updates connected', 'Dots using polling', 'Dots live updates connected']);
   assert.ok(![...c.timers.values()].includes(10000));
 });
 
@@ -188,6 +189,11 @@ test('each heartbeat renews the timer without redrawing unchanged progress', asy
   assert.equal(c.timers.has(first[0]), false);
   assert.equal(c.packets.length, count);
   assert.equal(status(c).EMOJI, '🔍');
+  const typing = c.logs.filter(line => line.startsWith('Dots timing js typing '));
+  assert.deepEqual(typing, require('../build/js/dots-profiling') ? [
+    'Dots timing js typing turn=0 ms=' + timestamp * 1000,
+    'Dots timing js typing turn=0 ms=' + (timestamp + 3) * 1000
+  ] : []);
   await c.poll(5000);
   assert.equal(status(c).STATUS, 0);
 });

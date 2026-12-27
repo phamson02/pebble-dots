@@ -1,8 +1,4 @@
-const {format} = require('./watch/format');
-
-function sameMessage(a, b) {
-  return a.mine === b.mine && format(a) === format(b);
-}
+const {sameContent} = require('./chatgpt/messages');
 
 // Positive numbers identify remote messages across room switches. The watch
 // already displays its own questions under the negative turn number.
@@ -37,7 +33,7 @@ module.exports = function timeline() {
 
   function local(turn) {
     const message = {mine: true, text: turn.text, time: Math.floor(Date.now() / 1000), options: []};
-    entries.unshift({number: -turn.number, request: turn.id, message, live: true});
+    entries.unshift({number: -turn.number, turn: turn.number, request: turn.id, message, live: true, delivered: true});
   }
 
   function confirm(request, id) {
@@ -47,17 +43,57 @@ module.exports = function timeline() {
     return true;
   }
 
-  function latest(message) {
+  // Local questions are already on the watch. Place a newly discovered reply
+  // between the questions surrounding it in this read, even if both sends
+  // were confirmed before the read finished.
+  function insertLive(id, {accepted, local}, order) {
+    const at = order.indexOf(id);
+    let prior, next;
+    for (let i = 0; i < order.length; i++) {
+      const entry = byId(order[i]);
+      if (!entry || !entry.request) continue;
+      if (i < at) prior = entry;
+      else {
+        next = entry;
+        break;
+      }
+    }
+    let index = next ? entries.indexOf(next) + 1 : 0;
+    // The preceding question can be outside the page, at the read cursor.
+    if (next && !prior) prior = entries.slice(index).find(item => item.request && item.message.id);
+    const turn = prior ? prior.turn : next ? 0 : accepted;
+
+    // If the page can predate a local question, insert before that question.
+    // A failed send already on screen when the read began is not a boundary.
+    if (!next && entries.length) {
+      for (let i = 0; i < entries.length; i++) {
+        if (!entries[i].request) continue;
+        if (entries[i].turn <= local || entries[i].turn <= turn) break;
+        index = i + 1;
+      }
+    }
+    const entry = {number: ++nextNumber, turn};
+    if (index) {
+      const older = entries.slice(index).find(item => !item.removed);
+      entry.after = older ? older.number : 0;
+    }
+    entries.splice(index, 0, entry);
+    return entry;
+  }
+
+  function latest(message, snapshot, order) {
     let entry = byId(message.id);
+    // An older text fetch can finish after a targeted reaction refresh.
+    if (entry && entry.version > snapshot.version) message.reaction = entry.message.reaction;
     if (!entry) {
-      entry = {number: ++nextNumber};
-      entries.unshift(entry);
-    } else if (entry.removed || ((entry.live || entry.delivered) && sameMessage(entry.message, message))) {
+      entry = insertLive(message.id, snapshot, order);
+    } else if (entry.removed || ((entry.live || entry.delivered) && sameContent(entry.message, message))) {
       return;
     }
+    if (message.mine && !entry.version) entry.version = snapshot.version;
     entry.message = message;
     entry.live = true;
-    return entry.number;
+    return entry;
   }
 
   // Walk a page from newest to oldest. The first page starts just behind
@@ -70,13 +106,14 @@ module.exports = function timeline() {
       let entry = byId(message.id);
       if (entry && (entry.live || entry.removed)) continue;
       if (entry) {
+        if (entry.version) message.reaction = entry.message.reaction;
         index = entries.indexOf(entry);
       } else {
-        entry = {number: ++nextNumber};
+        entry = {number: ++nextNumber, turn: 0};
         entries.splice(index, 0, entry);
       }
       entry.message = message;
-      if (!entry.delivered || !sameMessage(entry.sent, message)) pending.push(entry);
+      if (!entry.delivered || !sameContent(entry.sent, message)) pending.push(entry);
       before = entry;
       index++;
     }
@@ -90,7 +127,7 @@ module.exports = function timeline() {
   }
 
   return {
-    local, confirm, latest, merge, olderNeighbor, recent, firstSent, remove,
+    local, confirm, latest, merge, olderNeighbor, recent, firstSent, remove, byId,
     lookup(number) {
       const entry = byNumber(number);
       return entry && !entry.removed && entry.message;

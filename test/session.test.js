@@ -54,3 +54,83 @@ test('disconnecting during a renewal saves nothing', async () => {
   assert.equal(c.storage.size, 0);
   assert.equal(renewals(c)[0].cancelled, true);
 });
+
+test('an outage at the sign-in server does not matter while the access token still works', async () => {
+  for (const status of [0, 429, 500, 503]) {
+    const c = boot(signedIn(fixtureToken(200)), req => { if (req.path === '/oauth/token') req.status = status; });
+    await tick();
+    c.ask(1);
+    await tick();
+    assert.equal(c.packets.some(p => p.ERROR || p.MORE === -1), false);
+    assert.equal(c.packets.at(-1).STATUS, 4);
+  }
+});
+
+test('a refused access token keeps the sign-in until the sign-in server can be asked', async () => {
+  const c = boot(signedIn(fixtureToken(200)), req => { req.status = req.path === '/oauth/token' ? 503 : 401; });
+  await tick();
+  assert.equal(saved(c).refresh, 'refresh-1');
+  assert.equal(c.packets.at(-1).MORE, -1);
+});
+
+test('whichever request finds the sign-in rejected ends it and keeps the answer settings', async () => {
+  const uses = {
+    ask: c => c.ask(1),
+    history: c => c.older(),
+    teach: c => c.config({type: 'teach', value: 'My rule'}),
+    'read aloud': c => c.speak(1),
+    socket: c => c.poll(2000)
+  };
+  for (const [name, use] of Object.entries(uses)) {
+    let rejected = false;
+    const c = boot(signedIn(), req => {
+      if (rejected) req.status = req.path === '/oauth/token' ? 400 : 401;
+      else if (req.path === '/celsius/ws/user') req.status = 503;
+    }, true);
+    await tick();
+    await c.config({type: 'friendly', value: true});
+    rejected = true;
+    await use(c);
+    await tick();
+    assert.equal((await c.config({type: 'status'})).connected, false, name);
+    assert.equal(c.packets.at(-1).MORE, -2, name);
+    assert.equal(c.storage.has('dots.device'), false, name);
+    assert.equal(c.storage.get('dots.watchFriendly'), '1', name);
+  }
+});
+
+test('one refused address does not end a sign-in that can still be renewed', async () => {
+  const c = boot(signedIn(), req => { if (req.path === '/celsius/ws/user') req.status = 401; }, true);
+  await tick();
+  c.ask(1);
+  await tick();
+  assert.equal((await c.config({type: 'status'})).connected, true);
+  assert.equal(c.packets.at(-1).STATUS, 4);
+});
+
+test('a request does not wait for an early renewal', async () => {
+  const c = boot(signedIn(fixtureToken(200)), req => { req.stalled = req.path === '/oauth/token'; });
+  await tick();
+  c.ask(1);
+  await tick();
+  assert.equal(c.packets.at(-1).STATUS, 4);
+  assert.equal(renewals(c).length, 1);
+});
+
+test('polls share a pause after a failed early renewal, but expiry cannot wait', async () => {
+  const now = Date.now();
+  const c = boot(signedIn(fixtureToken(50)), req => {
+    if (req.path === '/oauth/token') req.status = 429;
+  });
+  await tick();
+  c.ask(1);
+  await tick();
+  await c.poll();
+  assert.equal(renewals(c).length, 1);
+  c.setTime(now + 31000);
+  await c.poll();
+  assert.equal(renewals(c).length, 2);
+  c.setTime(now + 51000);
+  await c.poll(5000);
+  assert.equal(renewals(c).length, 3);
+});

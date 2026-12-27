@@ -1,11 +1,13 @@
-const dot = require('./chatgpt/session');
-const {sameContent} = require('./chatgpt/messages');
+const {isTemporary} = require('./chatgpt/session');
+const {interaction, sameContent} = require('./chatgpt/messages');
 const subscribe = require('./chatgpt/live');
+const mark = require('./profile');
 
 const QUIET = 5 * 60 * 1000;
 // ChatGPT repeats the signal every one to three seconds, and doesn't say when it ends.
 const TYPING_TIMEOUT = 5000;
 const REPLY_SILENCE = 10000;
+const RECHECK_MS = 30000;
 
 function pollDelay(elapsed, slow) {
   if (elapsed > QUIET) return 60000;
@@ -22,6 +24,9 @@ module.exports = function follow(api, room, handlers) {
   let connected = false;
   let heartbeat = null;
   let pollTimer, quietTimer, typingTimer, signalTimer;
+  const pending = new Set();
+  let refreshing = false;
+  let sequence = 0;
 
   const stream = subscribe(api, room, {
     connected(ready) {
@@ -40,16 +45,52 @@ module.exports = function follow(api, room, handlers) {
       read();
     },
     typing: onHeartbeat,
-    changed(reply) {
+    receipt() {
+      if (handlers.needsReceipt()) refresh('');
+    },
+    changed(reply, id) {
+      mark(reply ? 'notify_reply' : 'notify_change');
       if (reply) {
         clearTimeout(signalTimer);
-        if (!part) return clearTyping();
-        part.replyPending = true;
+        if (part) part.replyPending = true;
+        else clearTyping();
         if (heartbeat) heartbeat.followup = false;
       }
       read(true);
+      if (id) refresh(id);
     }
   });
+
+  // An update may refer to a question behind the forward cursor. Coalesce
+  // repeated signals while a fetch runs. These lookups never move the cursor
+  // or block delivery of new replies. The empty key refreshes the room.
+  function refresh(id) {
+    pending.add(id);
+    drain();
+  }
+
+  function drain() {
+    if (refreshing || stopped || !pending.size) return;
+    refreshing = true;
+    const id = pending.values().next().value;
+    pending.delete(id);
+    const version = ++sequence;
+    mark(id ? 'target' : 'cursor');
+    const lookup = id ? api.around(room, id) : api.readCursor(room);
+    lookup.then(value => {
+      if (stopped || !value) return;
+      if (!id) return handlers.readThrough(value);
+      if (pending.has(id)) return;
+      const details = interaction(value, room.member);
+      if (details) handlers.details(details, version);
+    }).catch(() => {
+      // A missed reaction or receipt must not fail a send.
+      mark('refresh_failed');
+    }).then(() => {
+      refreshing = false;
+      drain();
+    });
+  }
 
   // PebbleKit JS cannot ping. Expect Dot activity once per send, never on an idle chat.
   function checkSocket() {
@@ -71,7 +112,7 @@ module.exports = function follow(api, room, handlers) {
     stream.stop();
   }
 
-  function start(after, waiting = false) {
+  function begin(after, waiting = false) {
     // The first heartbeat can arrive before the opening history or send completes.
     if (part) reset();
     failures = 0;
@@ -84,12 +125,14 @@ module.exports = function follow(api, room, handlers) {
   // Keep reading from the previous cursor so an overlapping reply is not skipped.
   function expect(after) {
     if (!part) {
-      start(after, true);
+      begin(after, true);
     } else {
       part.waiting = true;
       read();
     }
     failures = 0;
+    part.question = after;
+    part.recheckAt = Date.now() + REPLY_SILENCE;
     part.checkOnConnect = !connected;
     if (connected) checkSocket();
     reportStatus();
@@ -108,7 +151,7 @@ module.exports = function follow(api, room, handlers) {
       clearTyping();
       reportStatus();
     }
-    start(latest);
+    begin(latest);
   }
 
   // A late answer can still arrive after this.
@@ -118,6 +161,24 @@ module.exports = function follow(api, room, handlers) {
     part.waiting = false;
     part.updated = 0;
     handlers.fail(error);
+  }
+
+  function reacted() {
+    if (!part) return;
+    clearTimeout(signalTimer);
+    clearTyping();
+    part.waiting = false;
+    part.checkOnConnect = false;
+    touch();
+  }
+
+  // A missed socket event can leave us reading strictly after the question
+  // that changed. Use existing polls to bound recovery traffic while waiting.
+  function recheck(news) {
+    if (!part.waiting || !part.question || Date.now() < part.recheckAt) return;
+    part.recheckAt = Date.now() + RECHECK_MS;
+    if (!news.order.includes(part.question)) refresh(part.question);
+    if (handlers.needsReceipt()) refresh('');
   }
 
   function clearTyping() {
@@ -132,6 +193,8 @@ module.exports = function follow(api, room, handlers) {
   }
 
   function onHeartbeat(emoji) {
+    // Heartbeats belong to the room and can precede the send receipt.
+    mark('typing');
     if (emoji === undefined && heartbeat) emoji = heartbeat.emoji;
     const changed = !heartbeat || heartbeat.emoji !== emoji;
     heartbeat = {emoji, followup: !!part && part.replyPending};
@@ -149,18 +212,18 @@ module.exports = function follow(api, room, handlers) {
 
   // Only the last turn can still change, so later reads start there.
   // A follow-up can begin while the message before it is still being read.
-  function show(turns) {
+  function show({turns, order}, snapshot) {
     let updated = false;
     turns.forEach(turn => {
       const first = turn.id !== part.last.id;
       if (!first && sameContent(turn, part.last)) return;
       updated = true;
       part.last = turn;
-      if (!turn.mine) {
-        if (first) part.waiting = false;
-        if (heartbeat && !heartbeat.followup && first) clearTyping();
+      const current = handlers.message(turn, order, snapshot);
+      if (!turn.mine && current && first) {
+        part.waiting = false;
+        if (heartbeat && !heartbeat.followup) clearTyping();
       }
-      handlers.message(turn, first);
     });
     if (turns.length > 1) part.after = turns[turns.length - 2].id;
     if (updated) {
@@ -183,33 +246,54 @@ module.exports = function follow(api, room, handlers) {
     // A subscription alone does not prove that the Dot's events are arriving.
     const slow = connected && !failures && (!part.waiting || !!heartbeat);
     const delay = recheck ? 500 : pollDelay(Date.now() - part.updated, slow);
-    pollTimer = setTimeout(read, delay);
+    pollTimer = setTimeout(poll, delay);
+  }
+
+  function poll() {
+    if (part && part.waiting) mark('poll');
+    read();
   }
 
   function read(notified = false) {
-    if (stopped || !part) return;
+    if (stopped) return;
+    // Nothing to read from until the opening history loads, so try it again if it failed.
+    if (!part) return handlers.load();
     clearTimeout(pollTimer);
     if (part.reading) {
       part.queued = part.queued || notified;
       return;
     }
     const current = part;
+    // A local send and its server receipt can each race this read.
+    const snapshot = handlers.snapshot();
+    snapshot.version = ++sequence;
     current.reading = true;
+    const tracing = current.waiting;
+    if (tracing) mark('read', snapshot.accepted);
     api.since(room, current.after).then(news => {
+      if (tracing) mark('read_done', snapshot.accepted);
       if (current !== part) return;
       failures = 0;
       latest = news.latest || latest;
-      handlers.received(news);
-      const updated = show(news.turns);
+      handlers.received(news, snapshot.version);
+      const updated = show(news, snapshot);
+      recheck(news);
       schedule(notified && !updated);
     }).catch(error => {
+      if (tracing) mark('read_failed', snapshot.accepted);
       if (current !== part) return;
+      if (snapshot.accepted !== handlers.snapshot().accepted) return schedule();
       failures++;
-      const retry = error === dot.OFFLINE && failures < 3;
-      if (error === dot.SETUP || (current.waiting && !retry)) giveUp(error);
-      if (current === part) schedule();
+      const retry = isTemporary(error) && failures < 3;
+      if (current.waiting && !retry) giveUp(error);
+      schedule();
     });
   }
 
-  return {start, expect, stop, refresh() { read(); }};
+  return {
+    // The opening history can arrive after a question has already started this.
+    start(after) { if (!part) begin(after); },
+    expect, stop, reacted,
+    refresh() { read(); }
+  };
 };

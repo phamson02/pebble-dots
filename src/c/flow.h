@@ -11,6 +11,8 @@
 #define ROWS_TOP 36
 #define ROWS_BOTTOM (PBL_DISPLAY_HEIGHT - 28)
 #define TEXT_INSET 16
+// A row can't go on to the next page, so the rest of a taller one is cut off.
+#define ROW_HEIGHT_MAX PBL_IF_ROUND_ELSE(ROWS_BOTTOM - ROWS_TOP, TEXT_HEIGHT_MAX)
 
 // Scroll positions: where the content's pages start, where the screen comes to rest, and where it
 // is now. Sizes are measured at home, so they never change while the screen moves. Drawing follows
@@ -45,8 +47,8 @@ GRect flow_row(Page page, int16_t y, int16_t height, int16_t inset);
 GRect flow_home_row(Page page, int16_t y, int16_t height, int16_t inset);
 int16_t flow_place(Page page, int16_t y, int16_t height);
 bool flow_shown(Page page, int16_t y, int16_t height);
-int16_t flow_text(GContext* ctx, Page page, const char* text, GFont font, int16_t y,
-                  int16_t height);
+int16_t flow_text(GContext* ctx, Page page, const char* text, GFont font, int16_t y, int16_t height,
+                  GTextAlignment alignment);
 // These stay at the edge of the screen while a page slides. Draw the bar last.
 void flow_bar(GContext* ctx, Page page, int16_t y, int16_t height, GColor color);
 void flow_mask(GContext* ctx, int16_t top);

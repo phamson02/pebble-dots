@@ -2,7 +2,6 @@ const watch = require('./bridge');
 const RESEND_MS = 5000;
 
 module.exports = function delivery() {
-  let accepted = 0;
   let unsent = [];
   let delivering = false;
   let status = null;
@@ -18,7 +17,7 @@ module.exports = function delivery() {
       delivering = false;
       if (transfer === unsent[0]) {
         if (!ok) {
-          watch.error(accepted, 'Reply interrupted');
+          if (transfer.turn) watch.error(transfer.turn, 'Reply interrupted');
           retry = setTimeout(deliverMessages, RESEND_MS);
           return;
         }
@@ -31,17 +30,26 @@ module.exports = function delivery() {
   // A message clears the typing dots on the watch, so a status waits for the messages before it.
   function deliverStatus() {
     if (!status || delivering || unsent.length) return;
-    watch.status(accepted, status);
+    watch.status(status.turn, status.value);
     status = null;
   }
 
-  function latest(message, number) {
-    if (!message.mine) status = null;
-    return queue(watch.latest(message, accepted, number));
+  function latest(entry) {
+    if (!entry.message.mine) status = null;
+    return queue(watch.latest(entry));
+  }
+
+  function reaction(number, emoji, turn) {
+    const transfer = watch.reaction(number, emoji, turn);
+    // Never replace a queued text transfer or skip the first reaction that
+    // ends the wait, even when a replacement/removal arrives before its ACK.
+    unsent.push(transfer);
+    deliverMessages();
+    return transfer;
   }
 
   function queue(transfer) {
-    unsent = unsent.filter(old => old.number !== transfer.number).concat([transfer]);
+    unsent = unsent.filter(old => old.number !== transfer.number || old.reaction).concat([transfer]);
     deliverMessages();
     return transfer;
   }
@@ -51,8 +59,8 @@ module.exports = function delivery() {
     deliverMessages();
   }
 
-  function showStatus(value) {
-    status = value;
+  function showStatus(turn, value) {
+    status = {turn, value};
     deliverStatus();
   }
 
@@ -63,9 +71,7 @@ module.exports = function delivery() {
   }
 
   return {
-    latest, replay, stop, status: showStatus,
-    remove(number) { queue({number, send: () => watch.remove(number)}); },
-    get accepted() { return accepted; },
-    accept(turn) { accepted = turn; }
+    latest, reaction, replay, stop, status: showStatus,
+    remove(number) { queue({number, send: () => watch.remove(number)}); }
   };
 };

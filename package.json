@@ -9,7 +9,7 @@
     "build": "pebble build",
     "test": "pebble build && node --test test/*.test.js",
     "lint": "npm --prefix tools run lint",
-    "format": "clang-format -i src/c/*.[ch]"
+    "format": "clang-format -i src/c/*.[ch] test/*.c"
   },
   "pebble": {
     "displayName": "Dots",
@@ -26,7 +26,8 @@
     "messageKeys": [
       "QUESTION", "OLDER", "MORE", "STATUS", "ERROR",
       "KIND", "TEXT", "INDEX", "LAST", "TURN", "NUMBER", "SPEAK", "SOUND", "TRANSFER", "DOT_NAME",
-      "DICTATE", "READY", "EMOJI", "CLEAR", "AFTER", "REMOVE", "TIME", "COLOR", "REFRESH", "IOS"
+      "DICTATE", "READY", "EMOJI", "CLEAR", "AFTER", "REMOVE", "TIME", "COLOR", "REFRESH", "IOS", "EDIT",
+      "REACTION", "READ", "READING"
     ],
     "resources": {
       "media": [

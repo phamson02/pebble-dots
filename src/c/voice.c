@@ -1,6 +1,8 @@
 #include "voice.h"
 
 #include "chat.h"
+#include "profile.h"
+#include "question.h"
 #include "recorder.h"
 #include "theme.h"
 #include "util.h"
@@ -57,7 +59,7 @@ void voice_close(void) {
 
 static void prv_failed(const char* error) {
   voice_close();
-  chat_fail(error);
+  question_recording_failed(error);
 }
 
 static void prv_second(void* context) {
@@ -86,7 +88,7 @@ void voice_start(void) {
   if (result != MicCaptureStartOk) {
     const bool denied = result == MicCaptureStartErrPermissionDenied;
     if (denied) prv_ask_permission();
-    chat_fail(denied ? "Allow the microphone in Pebble" : "Microphone unavailable");
+    question_recording_failed(denied ? "Allow the microphone in Pebble" : "Microphone unavailable");
     return;
   }
   s_open = true;
@@ -142,6 +144,7 @@ static void prv_draw_band(GContext* ctx, int16_t slide, int to, GColor color) {
 
 // The band slides in and out with the dome.
 static void prv_draw(Layer* layer, GContext* ctx) {
+  profile_once(FirstFrame);
   const int16_t height = layer_get_unobstructed_bounds(layer).size.h;
   const int16_t slide = height - (PBL_DISPLAY_HEIGHT - DOME_HEIGHT);
   if (!s_open && height == PBL_DISPLAY_HEIGHT) return;
@@ -182,6 +185,7 @@ static void prv_draw_listening(GContext* ctx, GSize size) {
 
 // The watch draws its own Listening bar, and leaves room beside it.
 static void prv_draw(Layer* layer, GContext* ctx) {
+  profile_once(FirstFrame);
   GRect area;
   if (s_open) prv_draw_listening(ctx, layer_get_bounds(layer).size);
   if (!layer_get_mic_accessory_bounds(layer, &area)) return;

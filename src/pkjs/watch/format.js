@@ -1,7 +1,8 @@
-const {limits, byteLength} = require('./limits');
+const {limits, byteLength, cut, cutBytes} = require('./limits');
 
 const FIELD = '\x1f';
 const CHOICE = '\x1e';
+const MAX_REPLY = 3000;
 
 function format(message) {
   let text = message.text;
@@ -13,7 +14,21 @@ function format(message) {
     });
     text = text.split('\n').map(line => lines.get(line) || line).join('\n');
   }
-  return [text].concat(message.options).join(CHOICE);
+  const {question, reply} = limits();
+  let size = reply;
+  let choices = '';
+  for (const option of message.options) {
+    // The watch sends the exact text back to select this option.
+    const bytes = byteLength(option);
+    if (bytes > question || bytes + 1 > size) continue;
+    choices += CHOICE + option;
+    size -= bytes + 1;
+  }
+  if (text.length > MAX_REPLY || byteLength(text) > size) {
+    // The watch can't draw part of a row.
+    text = cutBytes(cut(text, MAX_REPLY), size).replace(/\x1f[^\n]*$/, '') + '…\n\n(More in ChatGPT)';
+  }
+  return text + choices;
 }
 
 function checkTranscript(text) {

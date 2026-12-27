@@ -9,12 +9,15 @@ function posts(content) {
 }
 
 function postText(post) {
-  if (post.model_dil_v2) return unescape(post.model_dil_v2.fallbackMarkdown || '');
+  if (post.model_dil_v2) return post.model_dil_v2.fallbackMarkdown || '';
   if (post.genui_components) return '';
   return (post.parts || []).filter(part => typeof part === 'string').join('\n');
 }
 
-function unescape(markdown) { return markdown.replace(/\\([!-/:-@[-`{-~])/g, '$1'); }
+// Protect punctuation from the formatting rules. The watch cannot display NUL, so use it as a delimiter.
+function literal(text) {
+  return text.replace(/[!-/:-@[-`{-~]/g, letter => '\0' + letter.charCodeAt(0) + '\0');
+}
 
 function rows(attachments) {
   const result = [];
@@ -45,15 +48,17 @@ function plainText(content, attachments) {
     const params = content.elicitation.params || {};
     return ((params.message || '') + '\n\n(Answer this in ChatGPT)').trim();
   }
-  const text = [content.text || ''].concat(attachments.map(postText)).join('\n')
-    .replace(/^ *```.*$\n?/gm, '')
-    .replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
+  const text = [content.text || ''].concat(attachments.map(postText)).join('\n').replace(/\0/g, '')
+    .replace(/^(?:( *(?:[*+-]|\d+[.)]) +)| *)(`{3,})[^`\n]*\n([\s\S]*?)(?:^ *\2.*$\n?|(?![\s\S]))/gm,
+      (_, marker, fence, code) => (marker || '') + literal(code))
+    .replace(/\\([!-/:-@[-`{-~])|`+(?:([^`\n]+)`+)?/g, (match, escaped, code) => literal(escaped || code || match))
+    .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))+\)/g, '$1')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^( *)[*-]\s+/gm, '$1• ')
     .replace(/\*\*([^*\n]+)\*\*/g, '$1')
     .replace(/\*([^*\s](?:[^*\n]*[^*\s])?)\*/g, '$1')
-    .replace(/`([^`\n]+)`/g, '$1')
-    .replace(/\0/g, '').trim();
+    .replace(/\0(\d+)\0/g, (_, code) => String.fromCharCode(Number(code)))
+    .trim();
   if (!text && content.attachments && content.attachments.length) return '(Attachment in ChatGPT)';
   return text;
 }
@@ -71,6 +76,18 @@ function latest(ordered) {
   return last ? last.id : '';
 }
 
+// Reactions belong to the original message. Only the Dot's reaction to a
+// human message can acknowledge one of our questions.
+function interaction(message, dotMember) {
+  if (!message.id || message.deleted_at || message.account_user_id === dotMember) return;
+  const map = message.reactions;
+  if (map != null && (typeof map !== 'object' || Array.isArray(map))) return;
+  const emoji = map && map[dotMember];
+  if (emoji != null && (typeof emoji !== 'string' || /[\x00-\x1f]/.test(emoji))) return;
+  return {id: message.id, request: message.request_id, createdAt: message.created_at,
+    reaction: emoji || ''};
+}
+
 function turns(ordered, dotMember) {
   const result = [];
   for (const message of ordered) {
@@ -82,6 +99,8 @@ function turns(ordered, dotMember) {
     const text = mine ? withoutMark(plain) : plain;
     const time = Math.floor(Date.parse(message.created_at) / 1000);
     const turn = {id: message.id, mine, text, time, options: choices(message)};
+    const details = interaction(message, dotMember);
+    if (details && details.reaction) turn.reaction = details.reaction;
     const items = rows(attachments);
     if (items.length) turn.rows = items;
     result.push(turn);
@@ -89,8 +108,9 @@ function turns(ordered, dotMember) {
   return result;
 }
 
-function changes(items, sent) {
+function changes(items, sent, dotMember) {
   return {
+    interactions: items.map(item => interaction(item, dotMember)).filter(Boolean),
     deleted: items.filter(item => item.id && item.deleted_at).map(item => item.id),
     receipts: items.filter(item => item.id && !item.deleted_at && sent.has(item.request_id))
       .map(item => ({request: item.request_id, id: item.id}))
@@ -106,7 +126,7 @@ function history(items, dotMember, size, limit, sent = new Set()) {
   const recent = all.slice(-size);
   const first = recent[0] || sorted[0];
   const oldest = first ? first.id : '';
-  return Object.assign(changes(sorted, sent), {
+  return Object.assign(changes(sorted, sent, dotMember), {
     oldest,
     latest: latest(ordered),
     more: !!oldest && (all.length > size || items.length === limit),
@@ -118,16 +138,17 @@ function updates(items, dotMember, sent) {
   const ordered = inOrder(items);
   // Keep the receipts for local sends without echoing the messages.
   const others = ordered.filter(item => !sent.has(item.request_id));
-  return Object.assign(changes(ordered, sent), {
+  return Object.assign(changes(ordered, sent, dotMember), {
+    order: ordered.map(item => item.id).filter(Boolean),
     turns: turns(others, dotMember),
     latest: latest(ordered)
   });
 }
 
 function sameContent(a, b) {
-  return a.mine === b.mine && a.text === b.text &&
+  return a.mine === b.mine && a.text === b.text && (a.reaction || '') === (b.reaction || '') &&
     JSON.stringify(a.options) === JSON.stringify(b.options) &&
     JSON.stringify(a.rows) === JSON.stringify(b.rows);
 }
 
-module.exports = {history, updates, sameContent, WATCH_MARK};
+module.exports = {history, updates, interaction, sameContent, WATCH_MARK};

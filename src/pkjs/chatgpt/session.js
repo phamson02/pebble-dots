@@ -1,8 +1,9 @@
-const {transport, httpError, SETUP, OFFLINE, SEND_TIMEOUT} = require('./http');
+const {transport, httpError, isTemporary, SETUP, OFFLINE, SEND_TIMEOUT} = require('./http');
 const device = require('./device');
 const ORIGIN = 'https://chatgpt.com';
 const API = '/backend-api';
 const RENEW_EARLY = 5 * 60 * 1000;
+const RENEW_RETRY_MS = 30000;
 
 function description(error) {
   return typeof error === 'string' ? error : 'Could not connect to ChatGPT';
@@ -24,10 +25,12 @@ function identity(token) {
   return {account, subject, expires};
 }
 
-function open(tokens, onRenew) {
+// onReject reports that OpenAI refused to renew the sign-in, so callers never need to check for it.
+function open(tokens, onRenew, onReject) {
   let user = identity(tokens.access);
   const http = transport();
   let renewing = null;
+  let retryEarlyAt = 0;
 
   // PebbleKit's XMLHttpRequest only delivers complete responses.
   function stream(url, {headers, json, onPart}) {
@@ -41,7 +44,7 @@ function open(tokens, onRenew) {
       const reader = response.body.getReader();
       const read = () => reader.read().then(part => {
         if (part.done) return;
-        onPart(part.value);
+        if (onPart(part.value) === false) return reader.cancel();
         return read();
       });
       return read();
@@ -62,9 +65,12 @@ function open(tokens, onRenew) {
   // Renewing can replace the refresh token, so requests share one renewal.
   function renew() {
     if (!renewing) {
-      const done = () => { renewing = null; };
       renewing = device.refresh(http, tokens.refresh).then(adopt);
-      renewing.then(done, done);
+      renewing.then(() => { renewing = null; }, error => {
+        renewing = null;
+        if (error === SETUP) onReject();
+        else retryEarlyAt = Date.now() + RENEW_RETRY_MS;
+      });
     }
     return renewing;
   }
@@ -81,7 +87,10 @@ function open(tokens, onRenew) {
 
   // The options are those of http.js, or json and onPart to read the response as it arrives.
   function request(path, options = {}) {
-    if (user.expires - Date.now() < RENEW_EARLY) return renew().then(() => call(path, options));
+    const left = user.expires - Date.now();
+    if (left <= 0) return renew().then(() => call(path, options));
+    // The current token still works, so nothing waits for an early renewal.
+    if (left < RENEW_EARLY && Date.now() >= retryEarlyAt) renew();
     const used = tokens.access;
     return call(path, options).catch(error => {
       if (error !== SETUP || http.closed) throw error;
@@ -98,4 +107,4 @@ function open(tokens, onRenew) {
   };
 }
 
-module.exports = {open, description, SETUP, OFFLINE, SEND_TIMEOUT};
+module.exports = {open, description, isTemporary, SETUP, SEND_TIMEOUT};

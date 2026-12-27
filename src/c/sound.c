@@ -1,16 +1,23 @@
 #include "sound.h"
 
 #include "adpcm.h"
+#include "phone.h"
 #include "util.h"
 
 #define BLOCK_SAMPLES 256
 #define PLAY_MS 30
+// Longer than the phone waits for a download.
+#define EXPIRY_MS 30000
 #define SPEAKER_MAX 100
 #define VOLUME_KEY 2
 
 static uint32_t s_received;
 static uint32_t s_decoded;
 static bool s_complete;
+// Each request has its own number, and the phone repeats it. So packets of an old one can't matter.
+static int32_t s_reading;
+static bool s_wanted;
+static int s_silent_ms;
 static int16_t s_block[BLOCK_SAMPLES];
 static uint32_t s_block_size;
 static uint32_t s_block_written;
@@ -45,16 +52,33 @@ static void prv_play(void* context) {
         speaker_stream_write((uint8_t*)s_block + s_block_written, s_block_size - s_block_written);
     if (s_block_written < s_block_size) break;
   }
-  if (s_complete && !s_block_size) {
+  if (!s_block_size) s_silent_ms += PLAY_MS;
+  if (!s_block_size && s_complete) {
+    s_wanted = false;
     speaker_stream_close();
+  } else if (s_silent_ms >= EXPIRY_MS) {
+    // Only the watch knows when it went silent, so it says so.
+    sound_cancel();
+    vibes_double_pulse();
   } else {
     s_timer = app_timer_register(PLAY_MS, prv_play, NULL);
   }
 }
 
-void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) {
+bool sound_read(int32_t number) {
+  sound_stop();
+  s_wanted = phone_speak(number, ++s_reading);
+  return s_wanted;
+}
+
+void sound_receive(int32_t reading, const uint8_t* data, uint16_t length, bool first, bool last) {
+  if (!s_wanted) {
+    // The phone missed that its reading was cancelled.
+    phone_speak(0, s_reading);
+    return;
+  }
+  if (reading != s_reading) return;
   if (first) {
-    sound_stop();
     s_volume = sound_volume();
     const int volume = clamp(s_volume, 0, SPEAKER_MAX);
     if (!speaker_stream_open(SpeakerPcmFormat_16kHz_16bit, volume)) return;
@@ -65,12 +89,27 @@ void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) 
   if (!sound_playing()) return;
   for (int i = 0; i < length; i++) g_audio[s_received++ % AUDIO_BUFFER_SIZE] = data[i];
   s_complete = last;
+  s_silent_ms = 0;
   if (first) prv_play(NULL);
 }
 
 void sound_stop(void) {
   cancel_timer(&s_timer);
+  s_wanted = false;
   speaker_stop();
+}
+
+void sound_cancel(void) {
+  // The speaker can still play its last sound after the reading is complete.
+  const bool wanted = s_wanted;
+  sound_stop();
+  if (wanted) phone_speak(0, s_reading);
+}
+
+void sound_ended(int32_t reading, bool failed) {
+  if (reading != s_reading || !s_wanted) return;
+  sound_stop();
+  if (failed) vibes_double_pulse();
 }
 
 bool sound_playing(void) { return speaker_get_status() != SpeakerStatusIdle; }

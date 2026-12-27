@@ -28,8 +28,9 @@ let onChange;
 
 function save(tokens) { localStorage.setItem(DEVICE_KEY, JSON.stringify(tokens)); }
 
+// The answer settings belong to the user, not to a sign-in, so they stay.
 function forget() {
-  [DEVICE_KEY, ROOM_KEY, RECENT_KEY, FRIENDLY_KEY, RULE_KEY].concat(OLD_KEYS)
+  [DEVICE_KEY, ROOM_KEY, RECENT_KEY].concat(OLD_KEYS)
     .forEach(key => localStorage.removeItem(key));
 }
 
@@ -103,6 +104,17 @@ function fail(attempt, error) {
   note = error === session.SETUP ? 'ChatGPT refused this sign-in' : session.description(error);
 }
 
+// Only the current sign-in may save its tokens, or end itself when OpenAI rejects it.
+function open(tokens) {
+  const api = client(tokens, renewed => {
+    if (current === api) save(renewed);
+  }, () => {
+    if (current === api) disconnect();
+    else if (pending && pending.candidate === api) fail(pending, session.SETUP);
+  });
+  return api;
+}
+
 function verify(attempt, delay = VERIFY_DELAY) {
   if (pending !== attempt) return;
   const candidate = attempt.candidate;
@@ -115,8 +127,7 @@ function verify(attempt, delay = VERIFY_DELAY) {
     onChange(current);
   }, error => {
     if (pending !== attempt) return;
-    if (error === session.SETUP) return fail(attempt, error);
-    note = session.description(error);
+    note = error === session.SETUP ? 'Could not verify your Dot yet' : session.description(error);
     attempt.timer = setTimeout(() => verify(attempt, Math.min(delay * 2, MAX_VERIFY_DELAY)), delay);
   }).catch(error => fail(attempt, error));
 }
@@ -126,9 +137,7 @@ function begin() {
   const attempt = pending = device.begin();
   attempt.result.then(tokens => {
     if (pending !== attempt) return;
-    const candidate = attempt.candidate = client(tokens, renewed => {
-      if (current === candidate) save(renewed);
-    });
+    attempt.candidate = open(tokens);
     verify(attempt);
   }).catch(error => fail(attempt, error));
 }
@@ -154,6 +163,8 @@ function configure(event) {
   if (type === 'disconnect') {
     if (current) device.revoke(current.tokens().refresh);
     disconnect();
+    setWatchFriendly(false);
+    saveRule(DEFAULT_RULE);
   }
   if (type === 'cancel') cancel();
   if (type === 'begin' && !pending && !current && !reopen) begin();
@@ -170,7 +181,7 @@ function start(sessionChanged) {
   Pebble.addEventListener('configmessage', configure);
   try {
     const tokens = localStorage.getItem(DEVICE_KEY);
-    if (tokens) current = client(JSON.parse(tokens), save);
+    if (tokens) current = open(JSON.parse(tokens));
     else forget();
   } catch (_) {
     forget();
@@ -178,11 +189,6 @@ function start(sessionChanged) {
   onChange(current);
 }
 
-function describe(error) {
-  if (error === session.SETUP) return 'Open Dots settings in Pebble';
-  return session.description(error);
-}
-
 module.exports = {
-  start, disconnect, describe, savedRoom, saveRoom, savedRecent, saveRecent, watchFriendly
+  start, savedRoom, saveRoom, savedRecent, saveRecent, watchFriendly
 };

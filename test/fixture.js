@@ -54,6 +54,8 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
   const events = {}, packets = [], calls = [], timers = new Map();
   let url;
   let drop = () => false;
+  let hold = () => false;
+  const held = [];
   const attempts = [];
   const replies = [];
   const history = [item(2, 'Hello'), item(1, 'Hi', true)];
@@ -75,9 +77,13 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
     if (path === '/messaging/rooms/r') return room;
     if (path === '/messaging/rooms/r/messages' && body)
       return {id: 'q', request_id: body.request_id};
-    const query = path.match(/^\/messaging\/rooms\/r\/messages\?limit=(\d+)(?:&(before|after)=(.+))?$/);
+    const query = path.match(/^\/messaging\/rooms\/r\/messages\?limit=(\d+)(?:&(before|after|around)=(.+))?$/);
     if (query) {
       const [, limit, direction, cursor] = query;
+      if (direction === 'around') {
+        const message = replies.concat(history).find(item => item.id === decodeURIComponent(cursor));
+        return {items: message ? [message] : []};
+      }
       if (direction !== 'after') {
         const newer = history.findIndex(old => old.id === cursor) + 1;
         return {items: history.slice(newer, newer + Number(limit))};
@@ -120,19 +126,29 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
   function fetch(url, {method, headers, body}) {
     const queue = [];
     let wake = () => {};
-    const read = () => queue.length ? Promise.resolve(queue.shift()) :
+    const read = () => queue.length ? queue.shift()() :
       new Promise(resolve => { wake = resolve; }).then(read);
-    calls.push({path: url.replace('https://chatgpt.com/backend-api', ''), method, headers, body: JSON.parse(body),
+    const request = {path: url.replace('https://chatgpt.com/backend-api', ''), method, headers, body: JSON.parse(body),
       receive(size, done) {
-        queue.push({value: new Uint8Array(size)});
-        if (done) queue.push({done});
+        queue.push(() => Promise.resolve({value: new Uint8Array(size)}));
+        if (done) queue.push(() => Promise.resolve({done}));
         wake();
-      }});
-    return Promise.resolve({status: 200, body: {getReader: () => ({read})}});
+      },
+      breakOff() {
+        queue.push(() => Promise.reject(new TypeError('network error')));
+        wake();
+      }};
+    calls.push(request);
+    override(request);
+    const cancel = () => { request.cancelled = true; return Promise.resolve(); };
+    return Promise.resolve({status: request.status || 200, body: {getReader: () => ({read, cancel})}});
   }
   vm.runInNewContext(js, {
     OfflineAudioContext: class {
-      decodeAudioData(file) { return Promise.resolve({getChannelData: () => new Float32Array(file.byteLength).map((_, i) => i % 16 < 8 ? 0.2 : -0.2)}); }
+      decodeAudioData(file) {
+        if (!file.byteLength) throw new TypeError('Empty recording');
+        return Promise.resolve({getChannelData: () => new Float32Array(file.byteLength).map((_, i) => i % 16 < 8 ? 0.2 : -0.2)});
+      }
     },
     console: {log: (...args) => logs.push(args.join(' '))},
     Date: Clock, fetch, XMLHttpRequest: XHR, atob, TextDecoder, WebSocket: live ? WebSocket : undefined,
@@ -151,7 +167,8 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
         attempts.push(packet);
         if (drop(packet)) return fail();
         packets.push(packet);
-        ok();
+        if (hold(packet)) held.push(ok);
+        else ok();
       }
     }
   });
@@ -161,9 +178,12 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
     return new Promise(resolve => events.configmessage({data, respond: resolve}));
   }
   return {
-    storage, packets, calls, replies, history, config, timers, sockets, attempts, logs,
+    storage, packets, calls, replies, history, room, config, timers, sockets, attempts, logs,
     setTime(ms) { now = ms; },
     dropWhen(predicate) { drop = predicate; },
+    // The watch gets the packet, but the phone only hears so later.
+    holdWhen(predicate) { hold = predicate; },
+    acknowledge() { held.splice(0).forEach(ok => ok()); },
     ask(turn, text = 'Question', number = 0) {
       events.appmessage({payload: {QUESTION: text, NUMBER: number, TURN: turn}});
     },
@@ -179,7 +199,7 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
     },
     receive(packet) { events.appmessage({payload: packet}); },
     submit(turn) { events.appmessage({payload: {DICTATE: 1, TURN: turn}}); },
-    speak(on) { events.appmessage({payload: {SPEAK: on}}); },
+    speak(on) { events.appmessage({payload: {SPEAK: on, READING: 1}}); },
     older() { events.appmessage({payload: {OLDER: 1}}); },
     async poll(delay = 2000) {
       const fn = [...timers.keys()].find(fn => timers.get(fn) === delay);

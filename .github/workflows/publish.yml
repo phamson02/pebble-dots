@@ -35,7 +35,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: pbw
-          path: build/pebble-dots.pbw
+          path: build/${{ github.event.repository.name }}.pbw
           if-no-files-found: error
 
   publish:
@@ -57,5 +57,5 @@ jobs:
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://appstore-api.repebble.com" | jq -r .value)
           curl -sS --fail-with-body -H "Authorization: Bearer $TOKEN" \
             --form-string "version=$VERSION" --form-string "releaseNotes=$NOTES" \
-            --form-string isPublished=true -F pbwFile=@pebble-dots.pbw \
+            --form-string isPublished=true -F pbwFile=@${{ github.event.repository.name }}.pbw \
             "https://appstore-api.repebble.com/api/dashboard/apps/$APP_ID/releases"

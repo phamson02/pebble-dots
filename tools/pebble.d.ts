@@ -15,3 +15,8 @@ declare module 'dots-settings' {
   const html: string;
   export = html;
 }
+
+declare module 'dots-profiling' {
+  const enabled: boolean;
+  export = enabled;
+}
