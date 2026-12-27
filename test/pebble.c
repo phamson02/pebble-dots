@@ -30,7 +30,6 @@ NOTHING(animation_unschedule)
 NOTHING(animation_unschedule_all)
 NOTHING(app_comm_set_sniff_interval)
 NOTHING(app_glance_add_slice)
-NOTHING(app_message_register_outbox_failed)
 NOTHING(app_touch_navigation_enable)
 NOTHING(atan2_lookup)
 NOTHING(gbitmap_create_with_resource)
@@ -161,6 +160,7 @@ struct Dictionary {
 
 static AppMessageInboxReceived s_received;
 static AppMessageOutboxSent s_sent;
+static AppMessageOutboxFailed s_failed;
 static DictionaryIterator s_outbox;
 static uint32_t s_inbox_size;
 static bool s_sending;
@@ -218,6 +218,11 @@ AppMessageInboxReceived app_message_register_inbox_received(AppMessageInboxRecei
 
 AppMessageOutboxSent app_message_register_outbox_sent(AppMessageOutboxSent sent) {
   s_sent = sent;
+  return NULL;
+}
+
+AppMessageOutboxFailed app_message_register_outbox_failed(AppMessageOutboxFailed failed) {
+  s_failed = failed;
   return NULL;
 }
 
@@ -304,7 +309,7 @@ void speaker_stream_close(void) { speaker_stop(); }
 
 GFont fonts_get_system_font(const char* key) { return (GFont)key; }
 
-PreferredContentSize preferred_content_size(void) { return PreferredContentSizeMedium; }
+PreferredContentSize preferred_content_size(void) { return atoi(getenv("TEXT_SIZE")); }
 
 // Lines that don't fit in the box are left out, except the first. The rest starts at the result.
 static const char* prv_fit(const char* text, GFont const font, const GRect box, GSize* size) {
@@ -601,6 +606,10 @@ static void prv_obey(const char* line) {
   if (!strcmp(name, "sent")) {
     s_sending = false;
     s_sent(&s_outbox, NULL);
+  }
+  if (!strcmp(name, "failed")) {
+    s_sending = false;
+    s_failed(&s_outbox, APP_MSG_SEND_TIMEOUT, NULL);
   }
   if (!strcmp(name, "screen")) prv_draw(&s_window->root, (GContext){.bottom = PBL_DISPLAY_HEIGHT});
 }

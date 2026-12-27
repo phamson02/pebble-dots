@@ -12,7 +12,8 @@
 static Adpcm s_adpcm;
 static uint32_t s_recorded;
 static uint32_t s_sent;
-static uint32_t s_sending;
+static uint32_t s_packet_length;
+static bool s_sending;
 static int32_t s_index;
 static bool s_phone_ready;
 static AppTimer* s_timer;
@@ -30,8 +31,14 @@ static void prv_send(void) {
   }
   if (waiting < (mic_capture_is_active() ? PACKET_MIN : 1)) return;
   const uint32_t start = s_sent % AUDIO_BUFFER_SIZE;
-  const uint32_t length = MIN(MIN(waiting, PACKET_MAX), AUDIO_BUFFER_SIZE - start);
-  if (phone_sound(g_audio + start, length, s_index)) s_sending = length;
+  // A missing ACK can mean the phone already decoded this index. Retry
+  // the same bytes even if the microphone has appended more samples.
+  const uint32_t length =
+      s_packet_length ? s_packet_length : MIN(MIN(waiting, PACKET_MAX), AUDIO_BUFFER_SIZE - start);
+  if (phone_sound(g_audio + start, length, s_index)) {
+    s_packet_length = length;
+    s_sending = true;
+  }
 }
 
 static void prv_tick(void* context) {
@@ -73,7 +80,8 @@ void recorder_cancel(void) {
   recorder_stop();
   cancel_timer(&s_timer);
   s_flushed = NULL;
-  s_recorded = s_sent = s_sending = 0;
+  s_recorded = s_sent = s_packet_length = 0;
+  s_sending = false;
   s_index = 0;
   app_comm_set_sniff_interval(SNIFF_INTERVAL_NORMAL);
 }
@@ -85,13 +93,17 @@ void recorder_flush(void (*sent)(void)) {
 
 bool recorder_busy(void) { return s_recorded != s_sent; }
 
-void recorder_phone_ready(void) { s_phone_ready = true; }
+void recorder_phone_ready(void) {
+  s_phone_ready = true;
+  prv_send();
+}
 
 void recorder_packet_done(bool sent) {
   if (sent && s_sending) {
-    s_sent += s_sending;
+    s_sent += s_packet_length;
+    s_packet_length = 0;
     s_index++;
   }
-  s_sending = 0;
+  s_sending = false;
   if (sent) prv_send();
 }

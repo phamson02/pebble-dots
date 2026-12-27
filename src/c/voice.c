@@ -1,6 +1,7 @@
 #include "voice.h"
 
 #include "chat.h"
+#include "question.h"
 #include "recorder.h"
 #include "theme.h"
 #include "util.h"
@@ -57,7 +58,7 @@ void voice_close(void) {
 
 static void prv_failed(const char* error) {
   voice_close();
-  chat_fail(error);
+  question_recording_failed(error);
 }
 
 static void prv_second(void* context) {
@@ -86,7 +87,7 @@ void voice_start(void) {
   if (result != MicCaptureStartOk) {
     const bool denied = result == MicCaptureStartErrPermissionDenied;
     if (denied) prv_ask_permission();
-    chat_fail(denied ? "Allow the microphone in Pebble" : "Microphone unavailable");
+    question_recording_failed(denied ? "Allow the microphone in Pebble" : "Microphone unavailable");
     return;
   }
   s_open = true;

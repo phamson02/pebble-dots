@@ -64,8 +64,9 @@ static void prv_outbox_sent(DictionaryIterator* iter, void* context) {
 }
 
 static void prv_outbox_failed(DictionaryIterator* iter, AppMessageResult reason, void* context) {
-  if (dict_find(iter, MESSAGE_KEY_TURN))
-    s_handlers.send_failed();
+  const Tuple* turn = dict_find(iter, MESSAGE_KEY_TURN);
+  if (turn)
+    s_handlers.send_failed(turn->value->int32);
   else if (dict_find(iter, MESSAGE_KEY_OLDER))
     s_handlers.history_failed();
   s_handlers.packet_done(false);
@@ -110,15 +111,21 @@ static void prv_receive_chunk(DictionaryIterator* iter, Kind kind, int32_t turn)
   if (!last->value->int32) {
     return;
   }
-  if (new) {
-    if (s_handlers.latest(turn, !answer, s_incoming, number->value->int32, sent->value->int32)) {
+  // A live reply can fill a gap before a more recent question.
+  const Tuple* after = dict_find(iter, MESSAGE_KEY_AFTER);
+  if (new && !after) {
+    if (s_handlers.latest(turn, !answer, s_incoming, number->value->int32, sent->value->int32,
+                          dict_find(iter, MESSAGE_KEY_EDIT) != NULL)) {
       s_last_new = id;
     }
   } else {
-    const Tuple* after = dict_find(iter, MESSAGE_KEY_AFTER);
-    s_handlers.older(kind == KindOlderQuestion, s_incoming, number->value->int32,
-                     sent->value->int32, after ? after->value->int32 : 0);
-    s_last_older = id;
+    const bool mine = kind == KindOlderQuestion || kind == KindNewQuestion;
+    s_handlers.older(mine, s_incoming, number->value->int32, sent->value->int32,
+                     after ? after->value->int32 : 0);
+    if (new)
+      s_last_new = id;
+    else
+      s_last_older = id;
   }
 }
 

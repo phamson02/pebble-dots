@@ -199,3 +199,47 @@ test('only a phone without a connection is told to check it', async () => {
     assert.match(c.packets.at(-1).ERROR, message);
   }
 });
+
+test('a late retry of a superseded turn cannot post again or steal the current wait', async () => {
+  const c = boot(signedIn());
+  await tick();
+  c.ask(1, 'First');
+  await tick();
+  c.ask(2, 'Second');
+  await tick();
+  c.ask(1, 'First');
+  await tick();
+  assert.deepEqual(c.calls.filter(r => r.method === 'POST').map(r => r.body.content.text), ['First', 'Second']);
+  c.replies.push(item(5, 'Current'));
+  c.receive({REFRESH: 2});
+  await tick();
+  assert.deepEqual([c.packets.at(-1).TURN, c.packets.at(-1).TEXT], [2, 'Current']);
+});
+
+test('Select retries an unconfirmed send, resumes a confirmed wait and replays the reply', async () => {
+  const posts = [];
+  const c = boot(signedIn(), req => {
+    if (req.method !== 'POST') return;
+    posts.push(req.body);
+    if (posts.length === 1) req.status = 429;
+  });
+  await tick();
+  c.ask(1, 'Original');
+  c.ask(1);
+  await tick();
+  assert.equal(posts.length, 1);
+  assert.match(c.packets.at(-1).ERROR, /rate limit/);
+  c.ask(1);
+  await tick();
+  assert.deepEqual(posts[1], posts[0]);
+  c.replies.push(item(4, 'Here'));
+  c.ask(1);
+  await tick();
+  assert.equal(c.packets.at(-1).TEXT, 'Here');
+  const calls = c.calls.length;
+  c.ask(1);
+  await tick();
+  assert.equal(c.calls.length, calls);
+  assert.equal(posts.length, 2);
+  assert.equal(c.packets.filter(p => p.TEXT === 'Here').length, 2);
+});

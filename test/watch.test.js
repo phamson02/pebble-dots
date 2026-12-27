@@ -266,6 +266,21 @@ test('the newest answer shows when Dots opens, even if the saved messages fill t
   assert.match((await chat(watch)).at(-1), /^Dot: 6 /);
 });
 
+test('an old question that got longer does not move the newest one', async t => {
+  const storage = signedIn();
+  storage.set('dots.room', JSON.stringify({id: 'r', member: 'dot', name: 'Juniper'}));
+  const messages = [[4, 'Two'], [3, 'Question two'], [2, 'One'], [1, 'Short']];
+  storage.set('dots.recent', JSON.stringify({room: 'r', turns: messages.map(([id, text]) =>
+    ({id: String(id), mine: id % 2 === 1, text, time: id, options: []}))}));
+  const watch = await open(t);
+  await watch.press('back');
+  const phone = boot(storage);
+  messages[3][1] = 'Much longer '.repeat(30).trim();
+  phone.history.splice(0, 2, ...messages.map(([id, text]) => item(id, text, id % 2 === 1)));
+  await watch.link(phone);
+  assert.deepEqual(await chat(watch), ['You: Question two', 'Dot: Two']);
+});
+
 test('an error shows on a round screen before there are any messages', async t => {
   const watch = await open(t, 'gabbro');
   await watch.talk(10000);
@@ -339,6 +354,20 @@ test('a tap does not send a suggested reply that is cut off', async t => {
   }
 });
 
+test('a tap does not send a suggested reply of a message that is left out', async t => {
+  const watch = await open(t, 'gabbro', 0);
+  const phone = boot(signedIn(), undefined, false, 'gabbro');
+  phone.history.splice(0, 2, picker(3, 'Word '.repeat(60).trim(), ['Yes', 'No']), item(1, 'Hi', true));
+  await watch.link(phone);
+  await watch.press('back');
+  await watch.press('down');
+  await watch.press('down');
+  assert.deepEqual((await watch.screen()).map(({text}) => text), ['New message']);
+  await watch.tap(54);
+  await watch.settle();
+  assert.equal(posts(phone).length, 0);
+});
+
 // Starts to read a message aloud. The phone has only sent the first piece of the sound.
 async function startReading(t) {
   const watch = await open(t);
@@ -392,3 +421,359 @@ test('a tap cannot send a reply hidden by the narrower part of a round screen', 
   await watch.settle();
   assert.equal(posts(phone).length, 0);
 });
+
+test('tapping a visible suggestion sends the option under the finger', async t => {
+  for (const platform of ['emery', 'gabbro']) {
+    const watch = await open(t, platform);
+    const phone = boot(signedIn(), undefined, false, platform);
+    const option = 'Please remind me soon';
+    phone.history.splice(0, 2, picker(2, 'Later?', ['No', option]));
+    await watch.link(phone);
+    await watch.press('back');
+    const button = (await watch.screen()).find(({text}) => text === option);
+    await watch.tap(button.y + 8);
+    await watch.settle();
+    assert.deepEqual(posts(phone).map(p => p.body.message_metadata.option_picker.selection), [1]);
+  }
+});
+
+test('editing an evicted reply cannot put it below a newer question', async t => {
+  const watch = await open(t, 'flint');
+  let count = 0;
+  const phone = boot(signedIn(), ({path}) => {
+    if (path === '/transcribe' && ++count === 2) return {text: 'Second question'};
+  }, false, 'flint');
+  phone.history.splice(0, 2, item(2, 'Hi'));
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  await answer(watch, phone, item(4, 'First answer'));
+  assert.equal((await chat(watch)).at(-1), 'Dot: First answer');
+  await watch.hold('select');
+  await speak(watch);
+  await watch.setFreeMemory(4060);
+  await watch.settle();
+  assert.deepEqual(await chat(watch), ['You: Second question']);
+  await watch.setFreeMemory(9000);
+  phone.replies[0] = item(4, 'Edited first answer');
+  await phone.poll();
+  await watch.settle();
+  await answer(watch, phone, item(5, 'Second answer'));
+  assert.deepEqual(await chat(watch), ['You: Second question', 'Dot: Second answer']);
+});
+
+test('an edit can deliver an answer whose original transfer failed', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  phone.dropWhen(p => p.TEXT === 'Original');
+  await answer(watch, phone, item(4, 'Original'));
+  for (let attempt = 1; attempt < 10; attempt++) await phone.poll(300);
+  await watch.settle();
+  phone.replies[0] = item(4, 'Revised');
+  await phone.poll();
+  await watch.settle();
+  assert.equal((await chat(watch)).at(-1), 'Dot: Revised');
+});
+
+async function outOfRoom(t) {
+  const watch = await open(t, 'flint');
+  const phone = boot(signedIn(), undefined, false, 'flint');
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  await watch.setFreeMemory(1000);
+  await answer(watch, phone, item(4, 'Out of room'));
+  assert.match((await watch.screen()).at(-1).text, /too large/);
+  await watch.setFreeMemory(9000);
+  return {watch, phone};
+}
+
+test('a long reply takes the place of the whole chat before it is given up', async t => {
+  const watch = await open(t, 'flint');
+  const phone = boot(signedIn(), undefined, false, 'flint');
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  const text = 'Long '.repeat(400).trim();
+  await watch.setFreeMemory(4000);
+  await answer(watch, phone, item(4, text));
+  assert.deepEqual(await chat(watch), ['Dot: ' + text]);
+  // Drawing a card takes a second copy of its text.
+  await watch.setFreeMemory(3000);
+  await answer(watch, phone, picker(5, text, ['Yes']));
+  assert.match((await watch.screen()).at(-1).text, /too large/);
+});
+
+test('a smaller revision can replace an answer the watch could not store', async t => {
+  const {watch, phone} = await outOfRoom(t);
+  phone.replies[0] = item(4, 'Short');
+  await phone.poll();
+  await watch.settle();
+  assert.equal((await chat(watch)).at(-1), 'Dot: Short');
+});
+
+test('Select can replay an acknowledged answer that the watch could not store', async t => {
+  const {watch, phone} = await outOfRoom(t);
+  await watch.press('select');
+  await watch.settle();
+  assert.equal((await chat(watch)).at(-1), 'Dot: Out of room');
+  assert.equal(posts(phone).length, 1);
+});
+
+test('only iOS gets a refresh every ten seconds, up to thirty times per question', async t => {
+  for (const agent of ['PKJS', 'Android']) {
+    const watch = await open(t);
+    const phone = boot(signedIn(), undefined, false, 'emery', agent);
+    await watch.link(phone);
+    await speak(watch);
+    await watch.settle();
+    const refreshes = () => watch.sent.filter(p => p.REFRESH);
+    await watch.wait(9999);
+    await watch.settle();
+    assert.equal(refreshes().length, 0);
+    for (let i = 1; i <= 31; i++) {
+      await watch.wait(i === 1 ? 1 : 10000);
+      await watch.settle();
+      assert.equal(refreshes().length, agent === 'PKJS' ? Math.min(i, 30) : 0);
+    }
+    assert.equal(posts(phone).length, 1);
+  }
+});
+
+test('an iOS refresh retrieves the next answer after an old edit and stops', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn(), undefined, false, 'emery', 'PKJS');
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  await answer(watch, phone, item(4, 'First'));
+  await watch.hold('select');
+  await speak(watch);
+  await watch.settle();
+  // The old edit cannot fit, but the new question must still get its refresh.
+  await watch.setFreeMemory(10200);
+  phone.replies[0] = item(4, 'First edited '.repeat(30));
+  await phone.poll();
+  await watch.settle();
+  await watch.setFreeMemory(20000);
+  phone.replies.push(item(5, 'Second'));
+  await watch.wait(10000);
+  await watch.settle();
+  assert.equal((await chat(watch)).at(-1), 'Dot: Second');
+  await watch.wait(10000);
+  await watch.settle();
+  assert.deepEqual(watch.sent.filter(p => p.REFRESH), [{REFRESH: 2}]);
+});
+
+test('the watch rejects a gap in a reply and Select reassembles all the chunks', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  const text = 'A long answer. '.repeat(60).trim();
+  phone.replies.push(item(4, text));
+  await phone.poll();
+  // The phone saw an acknowledgement, but the middle chunk never reached the watch.
+  const middle = phone.packets.findIndex(p => p.KIND === 2 && p.INDEX === 1);
+  assert.ok(middle >= 0);
+  phone.packets.splice(middle, 1);
+  await watch.settle();
+  assert.match((await watch.screen()).at(-1).text, /Reply interrupted/);
+  await watch.press('select');
+  await watch.settle();
+  assert.equal((await chat(watch)).at(-1), 'Dot: ' + text);
+  assert.equal(posts(phone).length, 1);
+});
+
+test('an edit brings an answer that got lost on its way to the watch', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  phone.replies.push(item(4, 'A long answer. '.repeat(60).trim()));
+  await phone.poll();
+  // The phone saw an acknowledgement, but the middle chunk never reached the watch.
+  phone.packets.splice(phone.packets.findIndex(p => p.KIND === 2 && p.INDEX === 1), 1);
+  await watch.settle();
+  assert.match((await watch.screen()).at(-1).text, /Reply interrupted/);
+  phone.replies[0] = item(4, 'Revised');
+  await phone.poll();
+  await watch.settle();
+  assert.equal((await chat(watch)).at(-1), 'Dot: Revised');
+});
+
+test('the watch closes the speaker as soon as the phone stops the reading', async t => {
+  const {watch, phone} = await startReading(t);
+  phone.speak(0);
+  await watch.settle();
+  assert.deepEqual(await watch.wait(31000), []);
+});
+
+test('an answer before the second question in a batch keeps iOS refreshing for the second answer', async t => {
+  const watch = await open(t);
+  const questions = [];
+  const phone = boot(signedIn(), ({path, body}) => {
+    if (path === '/transcribe') return {text: questions.length ? 'Two' : 'One'};
+    if (!path.endsWith('/messages') || !body) return;
+    const question = {...item(questions.length ? 5 : 3, body.content.text, true), request_id: body.request_id};
+    questions.push(question);
+    return question;
+  }, false, 'emery', 'PKJS');
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  await watch.hold('select');
+  await speak(watch);
+  await watch.settle();
+  assert.equal(questions.length, 2);
+
+  // Both sends succeeded before the phone read the first answer and the two receipts together.
+  phone.replies.push(questions[0], item(4, 'First'), questions[1]);
+  await phone.poll();
+  await watch.settle();
+  assert.deepEqual((await chat(watch)).slice(-3), ['You: One', 'Dot: First', 'You: Two']);
+  const recent = () => JSON.parse(phone.storage.get('dots.recent')).turns.map(turn => turn.text);
+  assert.deepEqual(recent().slice(0, 3), ['Two', 'First', 'One']);
+  assert.deepEqual(phone.packets.filter(p => p.TEXT === 'First').map(p => p.TURN), [1]);
+  phone.replies.push(item(6, 'Second'));
+  await watch.wait(10000);
+  await watch.settle();
+  assert.equal((await chat(watch)).at(-1), 'Dot: Second');
+  assert.deepEqual(recent(), ['Second', 'Two', 'First', 'One']);
+  await watch.wait(10000);
+  await watch.settle();
+  assert.deepEqual(watch.sent.filter(p => p.REFRESH), [{REFRESH: 2}]);
+  assert.equal(posts(phone).length, 2);
+});
+
+test('a phone restart recovers an interrupted answer without resending the question', async t => {
+  const watch = await open(t, 'gabbro');
+  const phone = boot(signedIn(), ({path, body}) =>
+    path.endsWith('/messages') && body && {id: '3', request_id: body.request_id}, false, 'gabbro');
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  phone.dropWhen(p => p.TEXT === 'Recovered');
+  await answer(watch, phone, item(4, 'Recovered'));
+  for (let attempt = 1; attempt < 10; attempt++) await phone.poll(300);
+  await watch.settle();
+  assert.match((await watch.screen()).at(-1).text, /Reply interrupted/);
+  assert.equal(posts(phone).length, 1);
+
+  const restarted = boot(phone.storage, ({path}) =>
+    path === '/transcribe' && {text: 'New question'}, false, 'gabbro');
+  restarted.history.unshift(item(4, 'Recovered'), item(3, 'Test question', true));
+  await watch.link(restarted);
+  assert.equal((await chat(watch)).at(-1), 'Dot: Recovered');
+  assert.ok(!(await watch.screen()).some(({text}) => text.includes('Reply interrupted')));
+  await watch.press('select');
+  await watch.settle();
+  assert.equal(posts(restarted).length, 0);
+  await speak(watch);
+  await watch.settle();
+  assert.deepEqual(posts(restarted).map(p => p.body.content.text), ['New question']);
+});
+
+test('canceling a recording does not lose the retry for the unanswered question', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  await watch.hold('select');
+  await watch.talk(300);
+  await watch.press('back');
+  await watch.settle();
+  await watch.wait(6 * 60000);
+  assert.match((await watch.screen()).at(-1).text, /No reply/);
+  await watch.press('select');
+  await watch.settle();
+  assert.deepEqual(watch.sent.filter(p => p.QUESTION), [{TURN: 1, QUESTION: 'Test question', NUMBER: 0}]);
+  assert.equal(posts(phone).length, 1);
+  await answer(watch, phone, item(4, 'Late answer'));
+  assert.equal((await chat(watch)).at(-1), 'Dot: Late answer');
+});
+
+async function sendChoice(t, override) {
+  const watch = await open(t);
+  const phone = boot(signedIn(), override);
+  phone.history.unshift(picker(3, 'Later?', ['Yes']));
+  await watch.link(phone);
+  await watch.press('back');
+  const button = (await watch.screen()).find(({text}) => text === 'Yes');
+  await watch.tap(button.y + 8);
+  return {watch, phone};
+}
+
+test('the watch retries a suggested reply when its packet fails', async t => {
+  const {watch, phone} = await sendChoice(t);
+  const failed = await watch.failSend();
+  assert.equal(failed.QUESTION, 'Yes');
+  await watch.wait(500);
+  await watch.settle();
+  assert.deepEqual(watch.sent.filter(p => p.QUESTION), [failed]);
+  assert.equal(posts(phone).length, 1);
+});
+
+test('a late failure for the previous question cannot retry a newer recording', async t => {
+  const {watch, phone} = await sendChoice(t, req => {
+    if (req.path === '/transcribe') req.stalled = true;
+  });
+  // The phone restarts before the watch learns whether the choice reached it.
+  phone.packets.push({READY: 1});
+  await watch.receive();
+  await watch.hold('select');
+  await speak(watch);
+  assert.equal((await watch.failSend()).QUESTION, 'Yes');
+  await watch.wait(100);
+  await watch.settle();
+  await watch.wait(500);
+  await watch.settle();
+  assert.deepEqual(watch.sent.filter(p => p.DICTATE), [{TURN: 2, DICTATE: 1}]);
+});
+
+// Delay the response independently of when the server reads the room. A GET
+// can finish after the next POST whether or not that POST is in the page.
+for (const snapshot of ['before', 'after']) {
+  test('a slow room read sees the server ' + snapshot + ' the second send', async t => {
+    const watch = await open(t, 'emery');
+    let held;
+    const phone = boot(signedIn(), req => {
+      if (req.path === '/transcribe') return {text: posts(phone).length ? 'Two' : 'One'};
+      if (req.method === 'POST' && req.path.endsWith('/messages')) {
+        const question = {...item(3 + phone.replies.length, req.body.content.text, true),
+          request_id: req.body.request_id};
+        phone.replies.push(question);
+        return question;
+      }
+      if (req.path.includes('&after=') && phone.replies.length === 2 && !held) {
+        req.stalled = true;
+        held = req;
+      }
+    });
+    await watch.link(phone);
+    await speak(watch);
+    await watch.settle();
+    phone.replies.push(item(4, 'First'));
+    await phone.poll();
+    assert.match(held.path, /after=2$/);
+    if (snapshot === 'before') held.responseText = JSON.stringify({items: phone.replies});
+
+    await watch.hold('select');
+    await speak(watch);
+    await watch.settle();
+    assert.equal(posts(phone).length, 2);
+    phone.replies.push(item(6, 'Second'));
+    if (snapshot === 'after') held.responseText = JSON.stringify({items: phone.replies});
+    held.onload();
+    await watch.settle();
+    await watch.press('up');
+    assert.deepEqual((await chat(watch)).slice(-4), ['You: One', 'Dot: First', 'You: Two', 'Dot: Second']);
+    assert.deepEqual(phone.packets.filter(p => p.KIND === 2).map(p => p.TURN), [1, 2]);
+  });
+}

@@ -69,10 +69,10 @@ function unpack(hex) {
   return packet;
 }
 
-// Starts Dots on a watch, and closes it at the end of the test.
-async function open(t, platform = 'emery') {
+// Starts Dots on a watch, and closes it at the end of the test. A text size of 0 is Small.
+async function open(t, platform = 'emery', textSize = 1) {
   built[platform] ||= build(platform);
-  const child = spawn(built[platform], {env: {TZ: 'UTC'}});
+  const child = spawn(built[platform], {env: {TZ: 'UTC', TEXT_SIZE: textSize}});
   const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
   const closed = once(child, 'close');
   let errors = '';
@@ -96,6 +96,7 @@ async function open(t, platform = 'emery') {
     return answer();
   }
   const watch = {
+    sent: [],
     press: button => send('press', Button[button]),
     hold: button => send('hold', Button[button]),
     tap: y => send('tap', y),
@@ -124,10 +125,23 @@ async function open(t, platform = 'emery') {
       for (let line; !(line = await lines.next()).done;) left.push(line.value);
       return left;
     },
+    // Deliver without acknowledging. The watch may still time out and retry.
+    deliverPending() {
+      assert.ok(packet);
+      phone.receive(packet);
+    },
+    async failSend() {
+      assert.ok(packet);
+      const failed = packet;
+      packet = null;
+      await send('failed');
+      return failed;
+    },
     // Carries packets both ways until there are no more.
     async settle() {
       while (await watch.receive() || packet) {
         if (!packet) continue;
+        watch.sent.push(packet);
         phone.receive(packet);
         packet = null;
         await send('sent');

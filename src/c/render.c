@@ -408,8 +408,7 @@ static void prv_draw_loading(GContext* ctx, Page page) {
   }
 }
 
-// A round screen leaves out a question that it would cut off, and scraps of other replies.
-static bool prv_shown(Page page, const Message* message, bool selected) {
+bool render_shown(Page page, const Message* message, bool selected) {
 #ifdef PBL_ROUND
   const GRect box = message->box;
   const int16_t y = box.origin.y - page.rest;
@@ -432,7 +431,7 @@ void render_remember(Message* messages, int count, const ChatView* view) {
     if (sliding && message->left != NOT_SHOWN) continue;
     const Page page = page_still(message->home, view->rest);
     const bool shown =
-        message->box.origin.y != UNPLACED && prv_shown(page, message, i == view->selected);
+        message->box.origin.y != UNPLACED && render_shown(page, message, i == view->selected);
     message->left = shown ? view->rest - message->box.origin.y : NOT_SHOWN;
   }
 }
@@ -447,7 +446,7 @@ static Page prv_message_page(const Message* message, const ChatView* view) {
 
 static bool prv_leaving(const Message* message, bool selected, const ChatView* view) {
   const Page page = prv_message_page(message, view);
-  return page.left != page.rest && !prv_shown(page, message, selected);
+  return page.left != page.rest && !render_shown(page, message, selected);
 }
 
 // How much of the leaving messages would still be on screen at the end of the slide.
@@ -475,7 +474,7 @@ static bool prv_place(Message* message, Page* page, bool selected, const ChatVie
     *page = page_moving(page->home + shift, page->left + shift, page->top);
     return true;
   }
-  return prv_shown(*page, message, selected);
+  return render_shown(*page, message, selected);
 }
 
 void render_chat(GContext* ctx, const ChatLayout* layout, const Message* messages, int count,

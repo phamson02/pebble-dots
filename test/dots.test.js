@@ -72,16 +72,20 @@ test('browser sign-in verifies the Dot, restores history, then forgets it', asyn
 });
 
 test('refuses unverified rooms without sending a question', async () => {
-  const c = boot(new Map(), req => req.path === '/messaging/rooms/r' ? {id: 'other'} : null);
-  await c.config({type:'begin'});
-  await tick();
-  await c.poll(5000);
-  assert.match((await c.config({type:'status'})).note, /room/);
-  c.ask(1);
-  await tick();
-  assert.equal(c.storage.size, 0);
-  assert.ok(c.calls.slice(3).every(x => x.method === 'GET'));
-  assert.match(c.packets.at(-1).ERROR, /settings/);
+  const room = {id: 'r', type: 'DM', app_source: 'chatgpt:messaging', aeon_id: 'a',
+    members: [{aeon_id: 'a', account_user_id: 'dot'}]};
+  for (const mismatch of [{id: 'other'}, {aeon_id: 'other'}, {type: 'group'}, {app_source: 'other'}]) {
+    const c = boot(new Map(), req => req.path === '/messaging/rooms/r' ? {...room, ...mismatch} : null);
+    await c.config({type:'begin'});
+    await tick();
+    await c.poll(5000);
+    assert.match((await c.config({type:'status'})).note, /room/);
+    c.ask(1);
+    await tick();
+    assert.equal(c.storage.size, 0);
+    assert.ok(c.calls.slice(3).every(x => x.method === 'GET'));
+    assert.match(c.packets.at(-1).ERROR, /settings/);
+  }
 });
 
 test('each follow-up is its own message and never resends the question', async () => {

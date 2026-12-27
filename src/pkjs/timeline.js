@@ -33,7 +33,7 @@ module.exports = function timeline() {
 
   function local(turn) {
     const message = {mine: true, text: turn.text, time: Math.floor(Date.now() / 1000), options: []};
-    entries.unshift({number: -turn.number, request: turn.id, message, live: true});
+    entries.unshift({number: -turn.number, turn: turn.number, request: turn.id, message, live: true, delivered: true});
   }
 
   function confirm(request, id) {
@@ -43,11 +43,48 @@ module.exports = function timeline() {
     return true;
   }
 
-  function latest(message, turn) {
+  // Local questions are already on the watch. Place a newly discovered reply
+  // between the questions surrounding it in this read, even if both sends
+  // were confirmed before the read finished.
+  function insertLive(id, {accepted, local}, order) {
+    const at = order.indexOf(id);
+    let prior, next;
+    for (let i = 0; i < order.length; i++) {
+      const entry = byId(order[i]);
+      if (!entry || !entry.request) continue;
+      if (i < at) prior = entry;
+      else {
+        next = entry;
+        break;
+      }
+    }
+    let index = next ? entries.indexOf(next) + 1 : 0;
+    // The preceding question can be outside the page, at the read cursor.
+    if (next && !prior) prior = entries.slice(index).find(item => item.request && item.message.id);
+    const turn = prior ? prior.turn : next ? 0 : accepted;
+
+    // If the page can predate a local question, insert before that question.
+    // A failed send already on screen when the read began is not a boundary.
+    if (!next && entries.length) {
+      for (let i = 0; i < entries.length; i++) {
+        if (!entries[i].request) continue;
+        if (entries[i].turn <= local || entries[i].turn <= turn) break;
+        index = i + 1;
+      }
+    }
+    const entry = {number: ++nextNumber, turn};
+    if (index) {
+      const older = entries.slice(index).find(item => !item.removed);
+      entry.after = older ? older.number : 0;
+    }
+    entries.splice(index, 0, entry);
+    return entry;
+  }
+
+  function latest(message, snapshot, order) {
     let entry = byId(message.id);
     if (!entry) {
-      entry = {number: ++nextNumber, turn};
-      entries.unshift(entry);
+      entry = insertLive(message.id, snapshot, order);
     } else if (entry.removed || ((entry.live || entry.delivered) && sameContent(entry.message, message))) {
       return;
     }

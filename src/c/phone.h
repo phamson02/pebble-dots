@@ -14,10 +14,10 @@ typedef struct {
   void (*error)(int32_t turn, const char* error);
   void (*history)(HistoryStatus status);
   void (*older)(bool mine, const char* text, int32_t number, time_t sent, int32_t after);
-  bool (*latest)(int32_t turn, bool mine, const char* text, int32_t number, time_t sent);
+  bool (*latest)(int32_t turn, bool mine, const char* text, int32_t number, time_t sent, bool edit);
   void (*sound)(const uint8_t* data, uint16_t length, bool first, bool last);
   void (*reading_ended)(bool failed);
-  void (*send_failed)(void);
+  void (*send_failed)(int32_t turn);
   void (*history_failed)(void);
   void (*packet_done)(bool sent);
 } PhoneHandlers;

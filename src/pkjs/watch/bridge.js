@@ -81,12 +81,26 @@ module.exports = {
       NUMBER: number, AFTER: after, TIME: message.time || 0
     }));
   },
-  latest(message, turn, number) {
+  latest(entry) {
+    const {message, turn, number} = entry;
     const kind = message.mine ? Kind.NEW_QUESTION : Kind.NEW_REPLY;
     const parts = packets(format(message), kind, {
       TURN: turn, NUMBER: number, TIME: message.time || 0
     });
-    return {number, turn: message.mine ? 0 : turn, send: () => enqueue(parts)};
+    // Only a different, acknowledged version makes this an edit. Select replays the same version.
+    function deliver() {
+      const last = parts[parts.length - 1];
+      if (entry.delivered && entry.sent !== message) last.EDIT = 1;
+      else if (entry.after !== undefined) last.AFTER = entry.after;
+      return enqueue(parts).then(ok => {
+        if (ok) {
+          entry.sent = message;
+          entry.delivered = true;
+        }
+        return ok;
+      });
+    }
+    return {number, turn: message.mine ? 0 : turn, send: deliver};
   },
   sound(samples, index, last) {
     return enqueue([{TRANSFER: ++transfer, SOUND: samples, INDEX: index, LAST: last ? 1 : 0}]);

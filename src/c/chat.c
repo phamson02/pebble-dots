@@ -6,6 +6,7 @@
 #include "eyes.h"
 #include "flow.h"
 #include "metrics.h"
+#include "question.h"
 #include "util.h"
 #include "voice.h"
 
@@ -13,13 +14,11 @@
 #define FRAME_MS 80
 #define HEIGHT_LIMIT 24000
 #define ERROR_SIZE 96
-#define TRANSCRIBE_LIMIT_MS (90 * 1000)
-#define SEND_LIMIT_MS (60 * 1000)
-#define ANSWER_LIMIT_MS (6 * 60 * 1000)
 #define HISTORY_LIMIT_MS (60 * 1000)
 #define SAME_REPLY_S 15
 // Menus need memory too, and so does a copy of the longest message, to draw it or show it in full.
-#define HEAP_RESERVE (TEXT_SIZE + 1024)
+#define MENU_RESERVE 1024
+#define HEAP_RESERVE (TEXT_SIZE + MENU_RESERVE)
 
 static Chat s_chat;
 static ChatHandlers s_handlers;
@@ -28,7 +27,6 @@ static Layer* s_content_layer;
 static Layer* s_button_layer;
 static GBitmap* s_picture;
 static AppTimer* s_frame_timer;
-static AppTimer* s_limit_timer;
 static AppTimer* s_history_timer;
 static time_t s_last_reply;
 static bool s_appeared;
@@ -37,29 +35,20 @@ static bool s_loading;
 static bool s_more;
 static bool s_needs_setup;
 static bool s_history_full;
-static State s_state;
 static char s_error[ERROR_SIZE];
 static char s_emoji[8];
 static int s_frame;
 
-State chat_state(void) { return s_state; }
-
-bool chat_sending(void) { return s_state == StateSending || s_state == StateTranscribing; }
-
-bool chat_waiting(void) {
-  return chat_sending() || s_state == StateSent || s_state == StateTyping ||
-         s_state == StatePolling;
-}
-
 // The Dot is typing, or your own message is being written down.
 static bool prv_dots_shown(void) {
-  return s_state == StateTyping || s_state == StateFollowup || s_state == StateTranscribing;
+  const State state = question_display();
+  return state == StateTyping || state == StateFollowup || state == StateTranscribing;
 }
 
 bool chat_needs_setup(void) { return s_needs_setup; }
 
 static bool prv_receipt_shown(void) {
-  return chat_waiting() && s_state != StateTranscribing && s_chat.count &&
+  return question_waiting() && question_display() != StateTranscribing && s_chat.count &&
          s_chat.messages[s_chat.count - 1].mine;
 }
 
@@ -103,12 +92,12 @@ int chat_selected(void) {
 
 static void prv_update_button(void) {
   layer_set_hidden(s_button_layer,
-                   voice_open() || (s_state != StateFailed && chat_selected() == NONE));
+                   voice_open() || (question_display() != StateFailed && chat_selected() == NONE));
 }
 
 bool chat_can_talk(void) {
-  return s_chat.loaded && !s_needs_setup && !voice_open() && !chat_sending() &&
-         s_state != StateFailed;
+  return s_chat.loaded && !s_needs_setup && !voice_open() && !question_sending() &&
+         question_display() != StateFailed;
 }
 
 static int prv_choice_count(int i) {
@@ -141,16 +130,16 @@ int chat_choice(void) {
 static bool prv_drafting(void) { return voice_open() && s_chat.count; }
 
 static EyesMood prv_mood(void) {
-  const bool answered = s_chat.loaded && !s_needs_setup && s_state == StateIdle && s_chat.count &&
-                        !s_chat.messages[s_chat.count - 1].mine;
+  const bool answered = s_chat.loaded && !s_needs_setup && question_display() == StateIdle &&
+                        s_chat.count && !s_chat.messages[s_chat.count - 1].mine;
   const bool writing = voice_open() || (s_chat.picked == DRAFT && chat_can_talk());
   return !answered ? EyesHidden : writing ? EyesAside : EyesCalm;
 }
 
 static bool prv_animating(void) {
   const int16_t end = s_chat.layout.end_y - scroll_rest(&s_chat.scroll);
-  return s_appeared && (prv_dots_shown() || s_state == StatePolling) && end > -TYPING_HEIGHT &&
-         end < scroll_view(&s_chat.scroll).h + RECEIPT_HEIGHT;
+  return s_appeared && (prv_dots_shown() || question_display() == StatePolling) &&
+         end > -TYPING_HEIGHT && end < scroll_view(&s_chat.scroll).h + RECEIPT_HEIGHT;
 }
 
 static void prv_animate(void* context) {
@@ -172,7 +161,7 @@ static ChatView* prv_view(void) {
   view = (ChatView){
       .size = scroll_view(&s_chat.scroll),
       .port = prv_port(),
-      .state = s_state,
+      .state = question_display(),
       .error = s_error,
       .emoji = s_emoji,
       .picture = s_picture,
@@ -283,9 +272,9 @@ static void prv_text_changed(int i) {
   *message = render_measure(old.mine, old.text, old.number);
   message->text = old.text;
   message->time = old.time;
-  // The next layout sizes replies, but not questions.
+  // It keeps its place and height until the next layout, which starts from what is on screen.
   message->box.origin = old.box.origin;
-  if (!old.mine) message->box.size = old.box.size;
+  message->box.size.h = old.box.size.h;
   if (i == s_chat.picked) s_chat.choice = NONE;
 }
 
@@ -338,6 +327,8 @@ static void prv_tapped(GPoint point) {
   for (int i = 0; i < s_chat.count; i++) {
     if (!chat_selectable(i) || !chat_visible(i)) continue;
     if (!prv_contains(s_chat.messages[i].box, y)) continue;
+    const Page page = page_at(scroll_rest(&s_chat.scroll));
+    if (!render_shown(page, &s_chat.messages[i], i == chat_selected())) return;
     s_chat.picked = i;
     s_chat.choice = NONE;
     for (int choice = prv_choice_count(i) - 1; choice >= 0; choice--) {
@@ -383,25 +374,9 @@ bool chat_at_end(void) {
   return scroll_rest(&s_chat.scroll) + scroll_view(&s_chat.scroll).h >= s_chat.layout.end_y;
 }
 
-static void prv_give_up(void* context) {
-  s_limit_timer = NULL;
-  if (s_state == StateFollowup) {
-    chat_set_state(StateIdle);
-  } else {
-    chat_fail("No reply from your phone");
-  }
-}
-
-void chat_set_state(State state) {
+void chat_status_changed(void) {
+  const State state = question_display();
   const bool at_end = chat_at_end();
-  s_state = state;
-  cancel_timer(&s_limit_timer);
-  if (chat_waiting() || state == StateFollowup) {
-    const uint32_t limit = state == StateTranscribing ? TRANSCRIBE_LIMIT_MS
-                           : state == StateSending    ? SEND_LIMIT_MS
-                                                      : ANSWER_LIMIT_MS;
-    s_limit_timer = app_timer_register(limit, prv_give_up, NULL);
-  }
   chat_layout();
   if (state == StateSending && s_chat.count) nav_go(NavSent);
   if (prv_dots_shown() && (at_end || state == StateTranscribing) &&
@@ -425,22 +400,14 @@ static void prv_show_picture(bool show) {
 }
 
 void chat_set_needs_setup(bool needs_setup) {
-  const bool reconnected = s_needs_setup && !needs_setup;
   s_needs_setup = needs_setup;
   prv_show_picture(needs_setup);
-  if (needs_setup && (chat_waiting() || s_state == StateFailed)) {
-    chat_fail("Open Dots settings in Pebble");
-  } else if (reconnected && s_state == StateFailed) {
-    chat_set_state(StateIdle);
-  } else {
-    chat_layout();
-  }
 }
 
-void chat_fail(const char* error) {
+void chat_show_error(const char* error) {
   snprintf(s_error, sizeof(s_error), "%s.%s", error,
            s_needs_setup ? "" : "\nPress Select to try again.");
-  chat_set_state(StateFailed);
+  chat_layout();
   nav_go(NavBottom);
 }
 
@@ -488,11 +455,14 @@ static bool prv_remove_older(int* index) {
 
 static char* prv_copy_text(const char* text, int* index) {
   const size_t size = strlen(text) + 1;
-  char* copy;
-  while (!(copy = heap_bytes_free() > size + HEAP_RESERVE ? malloc(size) : NULL)) {
+  // Another message may be open in full. The last one left needs only a menu and its own drawing.
+  const size_t least = MENU_RESERVE + (card_found(text) ? size : 0);
+  for (;;) {
+    const size_t reserve = s_chat.count ? HEAP_RESERVE : least;
+    char* copy = heap_bytes_free() > size + reserve ? malloc(size) : NULL;
+    if (copy) return strcpy(copy, text);
     if (!prv_remove_older(index)) return NULL;
   }
-  return strcpy(copy, text);
 }
 
 static bool prv_add_message(int index, bool mine, const char* text, int32_t number, time_t time) {
@@ -594,29 +564,23 @@ void chat_load_older(void) {
   }
 }
 
-// Only a message sent after your last question counts as current, and ends the wait.
-bool chat_show_latest(bool mine, const char* text, int32_t number, time_t sent, bool current,
-                      bool quiet) {
+ChatChange chat_store_latest(bool mine, const char* text, int32_t number, time_t sent, bool edit) {
   const int old = prv_find(number);
-  const bool first = old < 0;
-  const bool answer = first && !mine && current && chat_waiting();
+  if (old >= 0) return prv_replace_message(old, text) ? ChatUpdated : ChatNoRoom;
+  // A failed allocation can leave an empty chat. Never append an edit below newer messages.
+  if (edit && s_chat.count) return ChatIgnored;
+  return prv_add_message(s_chat.count, mine, text, number, sent) ? ChatAdded : ChatNoRoom;
+}
+
+void chat_show_latest(bool mine, bool first, bool answer) {
   // Replies can come in several parts, which shouldn't interrupt reading the first.
   const bool more = !mine && !answer && time(NULL) - s_last_reply < SAME_REPLY_S;
   const bool scroll = first && (answer || chat_at_end() || (!more && nav_at_latest()));
 
-  if (!(first ? prv_add_message(s_chat.count, mine, text, number, sent)
-              : prv_replace_message(old, text))) {
-    chat_fail("Message too large");
-    return false;
-  }
   if (first && s_chat.picked == DRAFT) s_chat.picked = NONE;
   if (!mine) s_last_reply = time(NULL);
   if (first && !mine) s_collapsed = voice_open();
-  if (!mine && current && (first || s_state == StateFollowup)) {
-    chat_set_state(StateIdle);
-  } else {
-    chat_layout();
-  }
+  chat_layout();
   if (scroll) {
     if (!mine) {
       s_chat.picked = s_chat.count - 1;
@@ -624,11 +588,10 @@ bool chat_show_latest(bool mine, const char* text, int32_t number, time_t sent, 
     }
     nav_go(NavNewest);
   }
-  if (!mine && !quiet) {
+  if (!mine && !voice_open()) {
     if (first && !more && !quiet_time_is_active()) vibes_short_pulse();
     light_enable_interaction();
   }
-  return true;
 }
 
 // Down enters a message's suggested replies, and Up leaves them again.
@@ -692,7 +655,6 @@ void chat_load(Window* window, ChatHandlers handlers) {
 
 void chat_unload(Window* window) {
   unobstructed_area_service_unsubscribe();
-  cancel_timer(&s_limit_timer);
   cancel_timer(&s_frame_timer);
   prv_end_loading();
   animation_unschedule_all();

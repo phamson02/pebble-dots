@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chat_types.h"
+#include "flow.h"
 
 #define RECEIPT_HEIGHT 18
 #define TYPING_HEIGHT 28
@@ -83,6 +84,8 @@ void render_layout(ChatLayout* layout, Message* messages, int count, const ChatV
 // Call this before the layout moves the screen, so that what it shows can slide away.
 void render_remember(Message* messages, int count, const ChatView* view);
 GPoint render_eyes_origin(const ChatLayout* layout, const ChatView* view);
+// A round screen leaves out a question that it would cut off, and scraps of other replies.
+bool render_shown(Page page, const Message* message, bool selected);
 void render_chat(GContext* ctx, const ChatLayout* layout, const Message* messages, int count,
                  const ChatView* view);
 void render_button(Layer* layer, GContext* ctx);

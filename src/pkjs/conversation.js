@@ -1,7 +1,8 @@
-const {OPENING_SIZE, requestId} = require('./chatgpt/client');
+const {OPENING_SIZE} = require('./chatgpt/client');
 const {description} = require('./chatgpt/session');
 const settings = require('./settings');
 const follow = require('./follow');
+const createQuestion = require('./question');
 const createTimeline = require('./timeline');
 const createHistory = require('./history');
 const createDelivery = require('./watch/delivery');
@@ -12,6 +13,8 @@ const CHAT_CHANGED = 'Chat changed';
 module.exports = function conversation(api, stopSpeaking) {
   let room = settings.savedRoom();
   let question = null;
+  // A new question may still be sending when the previous answer arrives.
+  let accepted = 0;
   let follower = null;
   let history, delivery, timeline;
   let switching = false;
@@ -22,7 +25,7 @@ module.exports = function conversation(api, stopSpeaking) {
   }
 
   function open() {
-    question = {number: 0, answer: null};
+    accepted = 0;
     timeline = createTimeline();
     delivery = createDelivery();
     history = createHistory(api, timeline, {
@@ -60,7 +63,7 @@ module.exports = function conversation(api, stopSpeaking) {
       room = verified;
       settings.saveRoom(room);
       if (changed) {
-        if (question.number) watch.error(question.number, CHAT_CHANGED);
+        if (question) watch.error(question.request.number, CHAT_CHANGED);
         closeRoom();
         switching = true;
         settings.saveRecent({room: room.id, turns: []});
@@ -77,10 +80,9 @@ module.exports = function conversation(api, stopSpeaking) {
     save();
     followRoom(room);
     // The answer to an earlier question can come before the current one is sent.
-    if (question.id !== request) return follower.start(id);
-    question.after = id;
-    question.sending = false;
-    delivery.accept(question.number);
+    if (!question || question.request.id !== request) return follower.start(id);
+    question.confirm(id);
+    accepted = question.request.number;
     follower.expect(id);
   }
 
@@ -89,7 +91,7 @@ module.exports = function conversation(api, stopSpeaking) {
     for (const id of deleted) {
       const number = timeline.remove(id);
       if (!number) continue;
-      if (question.answer && question.answer.number === number) question.answer = null;
+      if (question) question.remove(number);
       delivery.remove(number);
       save();
     }
@@ -99,50 +101,49 @@ module.exports = function conversation(api, stopSpeaking) {
     if (follower) return;
     follower = follow(api, active, {
       received,
-      message(message, first) {
-        const entry = timeline.latest(message, delivery.accepted);
-        if (!entry) return;
+      snapshot: () => ({
+        accepted,
+        // ChatGPT may not have saved a question that is still sending.
+        local: question ? question.request.number - Number(question.sending) : 0
+      }),
+      message(message, order, snapshot) {
+        const entry = timeline.latest(message, snapshot, order);
+        if (!entry) return false;
         save();
         const transfer = delivery.latest(entry);
-        if (!message.mine && question.number === transfer.turn && (first || question.answer)) {
-          question.answer = transfer;
-        }
+        if (question) question.remember(transfer);
+        return transfer.turn === accepted;
       },
       load: history.load,
-      status: delivery.status,
-      fail: error => showError(delivery.accepted, error)
+      status: value => delivery.status(accepted, value),
+      fail(error) {
+        if (question && question.waiting) watch.error(accepted, description(error));
+      }
     });
   }
 
-  function showError(number, error) {
-    if (!question.answer) watch.error(number, description(error));
-  }
-
   function ask(number, text, replyTo) {
+    if (question && number < question.request.number) return;
     const message = timeline.lookup(replyTo);
     if (switching || (replyTo && !message)) return watch.error(number, CHAT_CHANGED);
-    const picked = findOption(message, text);
-    if (question.number !== number) {
-      // A picked option must match its text exactly. A retry must repeat the same message.
-      const marked = !picked && settings.watchFriendly();
-      question = {number, text, picked, marked, id: requestId(), after: '', answer: null, sending: false};
-      timeline.local(question);
-    }
-    const turn = question;
-    if (turn.answer) return delivery.replay(turn.answer);
-    if (turn.after) return follower.expect(turn.after);
-    if (turn.sending) return;
-    turn.sending = true;
+    if (question && number === question.request.number) return question.retry(send, follower, delivery);
 
+    const picked = findOption(message, text);
+    question = createQuestion(number, text, picked, !picked && settings.watchFriendly());
+    timeline.local(question.request);
+    send();
+  }
+
+  function send() {
+    const turn = question;
+    const {request} = turn;
     verify().then(verifiedRoom => {
-      if (turn !== question) return;
-      return api.ask(verifiedRoom, turn).then(id => {
-        if (!stopped && room.id === verifiedRoom.id) confirm(turn.id, id);
+      if (turn !== question || !turn.sending) return;
+      return api.ask(verifiedRoom, request).then(id => {
+        if (!stopped && room.id === verifiedRoom.id) confirm(request.id, id);
       });
     }).catch(error => {
-      if (turn !== question || turn.after) return;
-      turn.sending = false;
-      showError(number, error);
+      if (turn === question && turn.failed()) watch.error(request.number, description(error));
     });
   }
 
@@ -155,7 +156,7 @@ module.exports = function conversation(api, stopSpeaking) {
   return {
     ask,
     refresh(number) {
-      if (question.number !== number || !question.after || question.answer) return;
+      if (!question || question.request.number !== number || !question.waiting) return;
       follower.refresh();
     },
     older() {

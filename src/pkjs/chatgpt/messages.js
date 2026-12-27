@@ -124,6 +124,7 @@ function updates(items, dotMember, sent) {
   // Keep the receipts for local sends without echoing the messages.
   const others = ordered.filter(item => !sent.has(item.request_id));
   return Object.assign(changes(ordered, sent), {
+    order: ordered.map(item => item.id).filter(Boolean),
     turns: turns(others, dotMember),
     latest: latest(ordered)
   });

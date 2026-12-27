@@ -18,6 +18,7 @@ Start at [index.js](src/pkjs/index.js) for Pebble events and [conversation.js](s
 | Native messages, attachments and suggested replies | [chatgpt/messages.js](src/pkjs/chatgpt/messages.js) |
 | Socket subscription and room filtering | [chatgpt/live.js](src/pkjs/chatgpt/live.js) |
 | Polling, edits, typing and follow-ups | [follow.js](src/pkjs/follow.js) |
+| Current request, receipt and retry decision | [question.js](src/pkjs/question.js) |
 | Message identity, ordering and reconciliation | [timeline.js](src/pkjs/timeline.js) |
 | Four-message preview, paging and history recovery | [history.js](src/pkjs/history.js) |
 | Recording and playback | [dictation.js](src/pkjs/dictation.js) and [speak.js](src/pkjs/speak.js) |
@@ -34,11 +35,26 @@ Settings starts a Codex device login. The page shows the one-time code and opens
 
 An approval can be exchanged only once. The new client then checks the primary Dot, its profile and its room. It repeats a failed check until it passes or the user cancels, doubling the wait up to 30 seconds. Rejected credentials end the sign-in.
 
-Save credentials only after these checks. Write both tokens together, because renewing can replace both. Concurrent requests share one renewal. Requests don't wait for an early renewal, because the current token works until it expires. Only a refused renewal ends a sign-in: [session.js](src/pkjs/chatgpt/session.js) tells settings.js, whichever request started it. The answer settings stay for the next sign-in. **Disconnect** deletes both tokens and asks OpenAI to revoke the refresh token, without waiting for an answer. Sign-ins pasted into 0.2.0 or earlier are deleted on opening, and need a new code.
+Save credentials only after these checks. Write both tokens together, because renewing can replace both. Concurrent requests share one renewal. Requests don't wait for an early renewal, because the current token works until it expires. After a failed early renewal, wait 30 seconds before trying again unless the token expires or a request returns 401. Only a refused renewal ends a sign-in. [session.js](src/pkjs/chatgpt/session.js) tells settings.js which client was refused, even during the first profile check. The answer settings stay for the next sign-in. **Disconnect** deletes both tokens and asks OpenAI to revoke the refresh token, without waiting for an answer. Sign-ins pasted into 0.2.0 or earlier are deleted on opening, and need a new code.
+
+## One question at a time can be retried
+
+The conversation keeps the newest watch question and the turn of the most recently accepted send separately. While question two is sending, a reply can still belong to question one. An older retry cannot take ownership back.
+
+| Phone phase | How it starts | What Select retries |
+| --- | --- | --- |
+| Sending | A new question or another attempt at a failed send | Nothing while the request is in flight |
+| Failed | The send failed without a receipt | The original request with the same ID |
+| Waiting | A matching receipt arrived, even after an error | Reading the room from the existing cursor |
+| Replayable | A reply for this turn entered the delivery queue | Local delivery of that reply |
+
+A read error leaves the send confirmed. Deleting the replayable reply returns the question to waiting. AppMessage acknowledges packet delivery, but the watch can still run out of memory storing the text. That is why Select can replay an acknowledged answer.
 
 ## One timeline per room
 
-The phone gives each server message a stable positive `NUMBER`. The watch shows a local question immediately using the negative value of its `TURN`. A receipt from the send, history or live read links the request ID to a server ID without drawing the question again. Only confirmed messages enter the four-message preview.
+The phone gives each server message a stable positive `NUMBER`. The watch shows a local question immediately using the negative value of its `TURN`. A receipt from the send, history or live read links the request ID to a server ID without drawing the question again. Edits keep the original turn. After the watch acknowledges a version, the phone marks later revisions with `EDIT` so the watch never appends them below newer messages. If the answer to the open question got lost on the way, or a failed allocation left the chat empty, a revision or a retry can still fill it. Only confirmed messages enter the four-message preview.
+
+Live reads retain the order of local sends even though they hide the echoes. If the server returns question one, answer one, question two, the phone inserts the answer before question two in the preview and uses `AFTER` on the final chunk to put it there on the watch. The watch keeps waiting for answer two. Without a local send in the page, the phone uses the turn accepted when the read began. For placement, the phone also remembers the newest local question that had finished sending when the read began. A later question can be missing from the response. The phone inserts the older answer before it. A failed send already on screen when the read began stays in place. This is a chronological inference. A new reply after both sends with no parent ID is ambiguous.
 
 An opening page can arrive after the user has already sent a question. For example, the watch shows A B C D, followed by the question and a live answer. A page containing B C D E needs one insertion. The phone sends E with D’s number in `AFTER`. The watch inserts it between D and the question. A missing anchor means prepend. An existing number means update in place.
 
@@ -46,9 +62,11 @@ Only an explicit deletion produces `REMOVE`. Only a verified room switch produce
 
 ## Watch
 
-[phone.c](src/c/phone.c) assembles chunks and calls typed handlers in [main.c](src/c/main.c). The app decides whether an incoming reply belongs to the current turn. A late reply still appears in the chat while a newer question is pending.
+[phone.c](src/c/phone.c) assembles chunks and calls the handlers registered in [main.c](src/c/main.c). [question.c](src/c/question.c) owns the watch turn, retry text, timeouts and iOS refresh timer. It tracks idle, transcribing, sending, waiting and failed. Typing and polling change what the user sees while the phase stays waiting. Starting a follow-up recording preserves the pending question until the user submits the recording.
 
-[chat.c](src/c/chat.c) owns the message buffer, selection and timers. It passes a snapshot of the screen state to [render.c](src/c/render.c). Layout computes the boxes used for drawing and hit testing. Drawing reads those boxes without updating the chat. [card.c](src/c/card.c) measures and paints structured rows and choices, and finds the box of a choice for taps and button presses. [flow.c](src/c/flow.c) fits all of this to the shape of the screen. Its functions take a `Page`: the scroll position where the content was measured, and the one where the screen rests.
+For live messages, `chat_store_latest` reports whether it added, updated, ignored or could not store the text. Only a newly stored reply for the current turn ends its wait. An older edit can fail to fit without failing the new question.
+
+[chat.c](src/c/chat.c) owns the message buffer, selection, history timeout and animation timers. It passes a snapshot of the screen state to [render.c](src/c/render.c). Layout computes the boxes used for drawing and hit testing. Drawing reads those boxes without updating the chat. [card.c](src/c/card.c) measures and paints structured rows and choices, and finds the box of a choice for taps and button presses. [flow.c](src/c/flow.c) fits all of this to the shape of the screen. Its functions take a `Page`: the scroll position where the content was measured, and the one where the screen rests.
 
 [scroll.c](src/c/scroll.c) owns the scroll position of the chat and of the full-text reader. `scroll_rest` is where the screen rests or is heading, and `scroll_top` is what is on screen during an animation. While a finger scrolls a rectangular screen, both are the real position. Use `scroll_rest` to decide things, and `scroll_top` only to find what a finger touched or what to draw.
 
@@ -61,12 +79,13 @@ A round screen rests only on stops. Layout decides them all: the pages of each r
 ## Rules worth preserving
 
 - A send keeps its request ID across retries. Check for a matching receipt after a timeout before posting again.
+- One audio packet index always describes the same bytes. The watch keeps the packet in the ring buffer until the phone acknowledges it. A failed send releases the outbox but keeps the packet length, since the phone may already have decoded that index. New samples go in the next packet. On `READY`, drain buffered audio immediately. When transcription times out, discard any unsent audio.
 - Live updates belong to the room. The opening history or the first sent question only says where to start reading. If the opening failed, a socket signal tries it again.
 - `isTemporary` in [http.js](src/pkjs/chatgpt/http.js) says which errors are worth another try. Never compare with an error's text for that.
 - A socket notification prompts a room read. Keep the read cursor alive when a second question is sent.
 - While waiting without a fresh typing signal, check for replies every two seconds for the first 30 seconds, then back off. Each typing signal starts a fresh five-second timer when the phone receives it. A reply clears the indicator immediately unless a follow-up has already started.
 - PebbleKit JS exposes no WebSocket ping. After a send, ten seconds without a Dot signal triggers one reconnect. A new heartbeat restarts the timer. A live reply cancels it. Quiet chats keep their socket.
-- The phone's code can restart while Dots stays open, for example when Bluetooth reconnects. `READY` starts a new session: a question from the last one is forgotten, because the phone no longer knows its request ID. Only `main.c` knows the current turn. `phone.c` passes on the turn of each packet.
+- The phone's code can restart while Dots stays open, for example when Bluetooth reconnects. `READY` starts a new session: a question from the last one is forgotten, because the phone no longer knows its request ID. Only `question.c` owns the current watch turn. `phone.c` passes on the turn of each packet.
 - A room switch retires the previous history loader, follower and delivery queue. Clear the old screen before loading the new room. Never reuse an old choice’s message number.
 - A reading that stops early ends through `end` in [speak.js](src/pkjs/speak.js), which tells the watch. The watch also closes a stream that stays silent for 30 seconds, because the phone may be gone.
 - A transfer keeps its chunks together because the watch has one reassembly buffer. Advance history only after the watch accepts the page.
@@ -80,7 +99,21 @@ A round screen rests only on stops. Layout decides them all: the pages of each r
 
 ## Testing both sides
 
-[watch.test.js](test/watch.test.js) runs the real code of the watch and the phone together. [pebble.c](test/pebble.c) stands in for PebbleOS, [watch.js](test/watch.js) builds it with src/c for this computer and presses the buttons, and [fixture.js](test/fixture.js) is the phone. Packets and time move only when a test says so, so it can stop with a packet on its way. Memory errors and leaks fail the test. It measures text only roughly and leaves out touch, sound, menus and the shape of a round screen, so check layout in the emulator. It can't show whether the stack is deep enough. If a test needs a call that does nothing in pebble.c, write it there.
+[watch.test.js](test/watch.test.js) runs the real code of the watch and the phone together. [pebble.c](test/pebble.c) stands in for PebbleOS, [watch.js](test/watch.js) builds it with src/c for this computer and presses the buttons, and [fixture.js](test/fixture.js) is the phone. Packets and time move only when a test says so, so it can stop with a packet on its way. Memory errors and leaks fail the test. It simulates taps and counts audio bytes. It approximates text sizes and skips the system menus, so check layout and navigation in the emulator. It can't show whether the stack is deep enough. If a test needs a call that does nothing in pebble.c, write it there.
+
+### Replaying concurrency tests
+
+`npm test` builds the watch bundle and runs eight seeds each for [network ordering](test/network.test.js), [memory pressure and retries](test/pressure.test.js) and [audio interruptions](test/interruptions.test.js). Each seed picks a repeatable sequence of events. These tests use simulated devices and synthetic messages. They require no phone or account.
+
+After changing app code, rebuild the PBW before running a focused test. For a longer run and a single failing case, use these commands.
+
+```sh
+pebble build
+DOTS_RUNS=1000 node --test test/network.test.js test/pressure.test.js test/interruptions.test.js
+DOTS_SEED=6 node --test test/network.test.js
+```
+
+The test name includes the seed. Setting both variables runs a range starting at that seed.
 
 ## Adding a watch
 

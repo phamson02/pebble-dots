@@ -149,18 +149,18 @@ module.exports = function follow(api, room, handlers) {
 
   // Only the last turn can still change, so later reads start there.
   // A follow-up can begin while the message before it is still being read.
-  function show(turns) {
+  function show({turns, order}, snapshot) {
     let updated = false;
     turns.forEach(turn => {
       const first = turn.id !== part.last.id;
       if (!first && sameContent(turn, part.last)) return;
       updated = true;
       part.last = turn;
-      if (!turn.mine) {
-        if (first) part.waiting = false;
-        if (heartbeat && !heartbeat.followup && first) clearTyping();
+      const current = handlers.message(turn, order, snapshot);
+      if (!turn.mine && current && first) {
+        part.waiting = false;
+        if (heartbeat && !heartbeat.followup) clearTyping();
       }
-      handlers.message(turn, first);
     });
     if (turns.length > 1) part.after = turns[turns.length - 2].id;
     if (updated) {
@@ -196,16 +196,19 @@ module.exports = function follow(api, room, handlers) {
       return;
     }
     const current = part;
+    // A local send and its server receipt can each race this read.
+    const snapshot = handlers.snapshot();
     current.reading = true;
     api.since(room, current.after).then(news => {
       if (current !== part) return;
       failures = 0;
       latest = news.latest || latest;
       handlers.received(news);
-      const updated = show(news.turns);
+      const updated = show(news, snapshot);
       schedule(notified && !updated);
     }).catch(error => {
       if (current !== part) return;
+      if (snapshot.accepted !== handlers.snapshot().accepted) return schedule();
       failures++;
       const retry = isTemporary(error) && failures < 3;
       if (current.waiting && !retry) giveUp(error);
