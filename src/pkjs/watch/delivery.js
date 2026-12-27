@@ -39,8 +39,17 @@ module.exports = function delivery() {
     return queue(watch.latest(entry));
   }
 
+  function reaction(number, emoji, turn) {
+    const transfer = watch.reaction(number, emoji, turn);
+    // Never replace a queued text transfer or skip the first reaction that
+    // ends the wait, even when a replacement/removal arrives before its ACK.
+    unsent.push(transfer);
+    deliverMessages();
+    return transfer;
+  }
+
   function queue(transfer) {
-    unsent = unsent.filter(old => old.number !== transfer.number).concat([transfer]);
+    unsent = unsent.filter(old => old.number !== transfer.number || old.reaction).concat([transfer]);
     deliverMessages();
     return transfer;
   }
@@ -62,7 +71,7 @@ module.exports = function delivery() {
   }
 
   return {
-    latest, replay, stop, status: showStatus,
+    latest, reaction, replay, stop, status: showStatus,
     remove(number) { queue({number, send: () => watch.remove(number)}); }
   };
 };

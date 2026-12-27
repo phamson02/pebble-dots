@@ -17,6 +17,7 @@ module.exports = function history(client, timeline, chat) {
     if (!pending.length) return Promise.resolve(true);
     const entry = pending[0];
     const {message, number} = entry;
+    if (message.reaction) mark('history_reaction');
     return watch.older(message, number, timeline.olderNeighbor(entry)).then(ok => {
       entry.sent = message;
       entry.delivered = ok;

@@ -23,6 +23,7 @@ typedef struct {
   int32_t number;
   time_t time;
   char* text;
+  char* reaction;
   int16_t full_height;
   // Round screens only: where the screen can rest on this message, from home to home + last in
   // steps. A message with a negative last shows along with the one after it.
@@ -70,7 +71,7 @@ typedef struct {
   bool needs_setup;
   bool loaded;
   bool collapsed;
-  bool receipt;
+  Receipt receipt;
   bool dots;
   bool eyes;
   bool new_message;

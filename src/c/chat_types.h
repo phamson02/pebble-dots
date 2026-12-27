@@ -20,3 +20,5 @@ typedef enum {
   HistoryEnd = 0,
   HistoryMore = 1,
 } HistoryStatus;
+
+typedef enum { ReceiptNone, ReceiptSending, ReceiptSent, ReceiptRead } Receipt;

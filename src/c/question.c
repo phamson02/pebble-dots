@@ -15,12 +15,13 @@
 #define SEND_LIMIT_MS (60 * 1000)
 #define ANSWER_LIMIT_MS (6 * 60 * 1000)
 
-// Polling and typing change the receipt, but both mean we're waiting for the same answer.
+// Typing, connection status and read receipts can all change while we wait.
 typedef enum { Idle, Transcribing, Sending, Waiting, Failed } Phase;
 
 static Phase s_phase;
 static State s_activity;
 static int32_t s_turn;
+static int32_t s_read_turn;
 static char s_text[QUESTION_SIZE];
 static int32_t s_reply_to;
 static bool s_phone_is_ios;
@@ -45,6 +46,20 @@ State question_display(void) {
     default:
       return s_activity;
   }
+}
+
+// A typing signal can expire or arrive before the Dot has read the question.
+Receipt question_receipt(int32_t number) {
+  if (number != -s_turn || (s_phase != Sending && s_phase != Waiting)) return ReceiptNone;
+  if (s_read_turn == s_turn) return ReceiptRead;
+  return s_phase == Sending ? ReceiptSending : ReceiptSent;
+}
+
+void question_read(int32_t turn) {
+  if (turn <= 0 || turn != s_turn || turn == s_read_turn || !question_waiting()) return;
+  s_read_turn = turn;
+  profile_turn("receipt", turn);
+  chat_refresh();
 }
 
 // Turn 0 belongs to no question, so it can't end the wait for one.
@@ -201,6 +216,25 @@ void question_status(int32_t turn, State status, const char* emoji) {
 
 void question_error(int32_t turn, const char* error) {
   if (turn == s_turn && (s_text[0] || question_waiting())) prv_fail(error);
+}
+
+void question_reaction(int32_t turn, int32_t number, const char* emoji) {
+  // A reaction can be the entire answer, including after the watch timed out.
+  const bool answer =
+      emoji[0] && turn > 0 && turn == s_turn && number == -turn &&
+      (s_phase == Waiting || s_phase == Sending || (s_phase == Failed && s_text[0]));
+  if (!chat_store_reaction(number, emoji, answer)) return;
+  profile_turn(emoji[0] ? "reaction" : "unreact", turn);
+  if (!answer) {
+    chat_refresh();
+    return;
+  }
+  prv_idle();
+  // Text can still follow, and a paused iOS app needs the nudges to fetch it.
+  if (s_phone_is_ios && s_refreshes_left) {
+    s_refresh_timer = app_timer_register(REFRESH_MS, prv_refresh, NULL);
+  }
+  chat_show_reaction();
 }
 
 bool question_latest(int32_t turn, bool mine, const char* text, int32_t number, time_t sent,

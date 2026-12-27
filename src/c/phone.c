@@ -81,6 +81,13 @@ static void prv_receive_sound(DictionaryIterator* iter, const Tuple* sound) {
   s_handlers.sound(sound->value->data, sound->length, index->value->int32 == 0, last->value->int32);
 }
 
+static void prv_reaction(DictionaryIterator* iter, int32_t turn) {
+  const Tuple* emoji = dict_find(iter, MESSAGE_KEY_REACTION);
+  if (!emoji || emoji->type != TUPLE_CSTRING) return;
+  const Tuple* number = dict_find(iter, MESSAGE_KEY_NUMBER);
+  if (number) s_handlers.reaction(turn, number->value->int32, emoji->value->cstring);
+}
+
 static void prv_receive_chunk(DictionaryIterator* iter, Kind kind, int32_t turn) {
   const Tuple* text = dict_find(iter, MESSAGE_KEY_TEXT);
   const Tuple* index = dict_find(iter, MESSAGE_KEY_INDEX);
@@ -114,19 +121,20 @@ static void prv_receive_chunk(DictionaryIterator* iter, Kind kind, int32_t turn)
   // A live reply can fill a gap before a more recent question.
   const Tuple* after = dict_find(iter, MESSAGE_KEY_AFTER);
   if (new && !after) {
-    if (s_handlers.latest(turn, !answer, s_incoming, number->value->int32, sent->value->int32,
-                          dict_find(iter, MESSAGE_KEY_EDIT) != NULL)) {
-      s_last_new = id;
-    }
+    if (!s_handlers.latest(turn, !answer, s_incoming, number->value->int32, sent->value->int32,
+                           dict_find(iter, MESSAGE_KEY_EDIT) != NULL))
+      return;
   } else {
     const bool mine = kind == KindOlderQuestion || kind == KindNewQuestion;
     s_handlers.older(mine, s_incoming, number->value->int32, sent->value->int32,
                      after ? after->value->int32 : 0);
-    if (new)
-      s_last_new = id;
-    else
-      s_last_older = id;
   }
+  if (new)
+    s_last_new = id;
+  else
+    s_last_older = id;
+  // Replaying history or editing a bubble cannot answer a question.
+  prv_reaction(iter, 0);
 }
 
 static void prv_inbox_received(DictionaryIterator* iter, void* context) {
@@ -146,7 +154,10 @@ static void prv_inbox_received(DictionaryIterator* iter, void* context) {
   const Tuple* turn_tuple = dict_find(iter, MESSAGE_KEY_TURN);
   const int32_t turn = turn_tuple ? turn_tuple->value->int32 : 0;
   const Tuple* kind = dict_find(iter, MESSAGE_KEY_KIND);
-  if (kind) prv_receive_chunk(iter, kind->value->int32, turn);
+  if (kind)
+    prv_receive_chunk(iter, kind->value->int32, turn);
+  else
+    prv_reaction(iter, turn);
   const Tuple* question = dict_find(iter, MESSAGE_KEY_QUESTION);
   if (question && question->type == TUPLE_CSTRING) {
     s_handlers.transcript(turn, question->value->cstring);
@@ -156,6 +167,8 @@ static void prv_inbox_received(DictionaryIterator* iter, void* context) {
     const Tuple* emoji = dict_find(iter, MESSAGE_KEY_EMOJI);
     s_handlers.status(turn, status->value->int32, emoji ? emoji->value->cstring : "");
   }
+  const Tuple* read = dict_find(iter, MESSAGE_KEY_READ);
+  if (read && read->value->int32 == 1) s_handlers.read_receipt(turn);
   const Tuple* error = dict_find(iter, MESSAGE_KEY_ERROR);
   if (error) s_handlers.error(turn, error->value->cstring);
   const Tuple* more = dict_find(iter, MESSAGE_KEY_MORE);

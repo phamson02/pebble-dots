@@ -22,6 +22,7 @@
 #define BUBBLE_RADIUS 8
 #define BUBBLE_INSET 13
 #define TICK_WIDTH 10
+#define REACTION_HEIGHT 22
 #define TYPING_WIDTH 54
 #define EMPTY_COLOR GColorLightGray
 #define EMPTY_BUBBLE_HEIGHT 28
@@ -113,7 +114,7 @@ void render_init(ChatLayout* layout) {
 static void prv_place_reply(const ChatLayout* layout, Message* reply, const Message* before,
                             bool old, bool may_cut) {
   const int16_t y = reply->box.origin.y;
-  const bool asked = before && before->mine && before->box.size.h <= QUESTION_MAX_HEIGHT;
+  const bool asked = before && before->mine && before->full_height <= QUESTION_MAX_HEIGHT;
   const int16_t question_y = asked ? before->box.origin.y : y - QUESTION_ROW;
 
   reply->home = MAX(0, question_y - NEW_QUESTION_Y);
@@ -144,7 +145,7 @@ static void prv_place_stops(Message* message, const Message* after, const ChatVi
     return;
   }
   const int16_t hidden = NEW_QUESTION_Y + box.size.h - ROWS_BOTTOM;
-  const bool tall = box.size.h > QUESTION_MAX_HEIGHT;
+  const bool tall = message->full_height > QUESTION_MAX_HEIGHT;
   message->home = MAX(0, box.origin.y - NEW_QUESTION_Y);
   message->step = TALL_QUESTION_STEP;
   message->last =
@@ -213,7 +214,9 @@ void render_layout(ChatLayout* layout, Message* messages, int count, const ChatV
     if (message->labelled) y += LABEL_HEIGHT;
     if (message->time) previous = message->time;
     message->box.origin.y = message->mine ? y : y - TEXT_LIFT;
-    if (!message->mine) {
+    if (message->mine) {
+      message->box.size.h = message->full_height + (message->reaction ? REACTION_HEIGHT : 0);
+    } else {
       const bool may_cut = i < latest || view->collapsed;
 #ifdef PBL_ROUND
       prv_place_reply(layout, message, i ? message - 1 : NULL, i < latest, may_cut);
@@ -223,7 +226,7 @@ void render_layout(ChatLayout* layout, Message* messages, int count, const ChatV
 #endif
     }
     y += message->box.size.h + GAP;
-    layout->full_height += message->full_height + GAP;
+    layout->full_height += (message->mine ? message->box.size.h : message->full_height) + GAP;
   }
 
   if (view->receipt) {
@@ -277,14 +280,28 @@ static void prv_draw_text(GContext* ctx, const char* text, GFont font, GRect box
   graphics_draw_text(ctx, text, font, box, GTextOverflowModeWordWrap, alignment, NULL);
 }
 
+static void prv_draw_question(GContext* ctx, Page page, const Message* message) {
+  const GRect box = message->box;
+  const GRect bubble = prv_right(page, box.origin.y, GSize(box.size.w, message->full_height));
+  graphics_context_set_fill_color(ctx, theme_color());
+  graphics_fill_rect(ctx, bubble, BUBBLE_RADIUS, GCornersAll & ~GCornerBottomRight);
+  prv_draw_text(ctx, message->text, render_font(false),
+                GRect(bubble.origin.x + BUBBLE_PADDING, bubble.origin.y,
+                      bubble.size.w - 2 * BUBBLE_PADDING, bubble.size.h),
+                theme_ink(), GTextAlignmentLeft);
+  if (message->reaction) {
+    const int16_t y = bubble.origin.y + bubble.size.h;
+    const GRect row = flow_row(page, y, REACTION_HEIGHT, BUBBLE_INSET);
+    const int16_t right = MIN(row.origin.x + row.size.w, bubble.origin.x + bubble.size.w);
+    prv_draw_text(ctx, message->reaction, fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                  GRect(0, y, right, REACTION_HEIGHT), GColorBlack, GTextAlignmentRight);
+  }
+}
+
 static void prv_draw_receipt(GContext* ctx, const ChatView* view, int16_t right, int16_t y) {
   static const char* const LABELS[] = {
-      [StateSending] = "Sending…",
-      [StateSent] = "Sent",
-      [StateTyping] = "Read",
-      [StatePolling] = "Sent",
-  };
-  const int ticks = view->state == StateSending ? 0 : view->state == StateTyping ? 2 : 1;
+      [ReceiptSending] = "Sending…", [ReceiptSent] = "Sent", [ReceiptRead] = "Read"};
+  const int ticks = view->receipt == ReceiptSending ? 0 : view->receipt == ReceiptRead ? 2 : 1;
 
   graphics_context_set_stroke_color(ctx, SMALL_COLOR);
   graphics_context_set_stroke_width(ctx, 2);
@@ -302,7 +319,7 @@ static void prv_draw_receipt(GContext* ctx, const ChatView* view, int16_t right,
   if (ticks) {
     right -= TICK_WIDTH + 5 * ticks;
   }
-  prv_draw_text(ctx, LABELS[view->state], fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+  prv_draw_text(ctx, LABELS[view->receipt], fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                 GRect(0, y, right, RECEIPT_HEIGHT), SMALL_COLOR, GTextAlignmentRight);
 }
 
@@ -417,9 +434,10 @@ bool render_shown(Page page, const Message* message, bool selected) {
     const int16_t height = MIN(y + box.size.h, PAGE_BOTTOM) - MAX(y, PAGE_TOP);
     return selected || height >= MIN(box.size.h, REPLY_MIN_HEIGHT);
   }
-  if (box.size.h > QUESTION_MAX_HEIGHT) return true;
+  if (message->full_height > QUESTION_MAX_HEIGHT) return true;
   return y >= PAGE_TOP && y + box.size.h <= PAGE_BOTTOM &&
-         box.size.w <= flow_row(page_at(page.rest), box.origin.y, box.size.h, BUBBLE_INSET).size.w;
+         box.size.w <=
+             flow_row(page_at(page.rest), box.origin.y, message->full_height, BUBBLE_INSET).size.w;
 #else
   return true;
 #endif
@@ -517,13 +535,7 @@ void render_chat(GContext* ctx, const ChatLayout* layout, const Message* message
     }
     if (!shown) continue;
     if (message->mine) {
-      const GRect bubble = prv_right(page, box.origin.y, box.size);
-      graphics_context_set_fill_color(ctx, theme_color());
-      graphics_fill_rect(ctx, bubble, BUBBLE_RADIUS, GCornersAll & ~GCornerBottomRight);
-      prv_draw_text(ctx, message->text, render_font(false),
-                    GRect(bubble.origin.x + BUBBLE_PADDING, bubble.origin.y,
-                          bubble.size.w - 2 * BUBBLE_PADDING, bubble.size.h),
-                    theme_ink(), GTextAlignmentLeft);
+      prv_draw_question(ctx, page, message);
     } else if (message->card) {
       card_draw(ctx, page, message->text, render_font(true), box.origin.y,
                 i == selected ? view->choice : -1, NULL);

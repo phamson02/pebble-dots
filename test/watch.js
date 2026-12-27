@@ -88,6 +88,7 @@ async function open(t, platform = 'emery', textSize = 1) {
       if (value === '.') return result;
       const [name, ...values] = value.split(' ');
       if (name === 'packet') packet = unpack(values[0]);
+      else if (name === 'buzz') watch.buzzes++;
       else result.push(values);
     }
   }
@@ -97,6 +98,7 @@ async function open(t, platform = 'emery', textSize = 1) {
   }
   const watch = {
     sent: [],
+    buzzes: 0,
     press: button => send('press', Button[button]),
     hold: button => send('hold', Button[button]),
     tap: y => send('tap', y),

@@ -149,6 +149,8 @@ static void prv_init(void) {
       .color = prv_set_color,
       .transcript = question_transcript,
       .status = question_status,
+      .read_receipt = question_read,
+      .reaction = question_reaction,
       .error = question_error,
       .history = prv_history,
       .older = chat_show_history,

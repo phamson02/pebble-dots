@@ -76,6 +76,18 @@ function latest(ordered) {
   return last ? last.id : '';
 }
 
+// Reactions belong to the original message. Only the Dot's reaction to a
+// human message can acknowledge one of our questions.
+function interaction(message, dotMember) {
+  if (!message.id || message.deleted_at || message.account_user_id === dotMember) return;
+  const map = message.reactions;
+  if (map != null && (typeof map !== 'object' || Array.isArray(map))) return;
+  const emoji = map && map[dotMember];
+  if (emoji != null && (typeof emoji !== 'string' || /[\x00-\x1f]/.test(emoji))) return;
+  return {id: message.id, request: message.request_id, createdAt: message.created_at,
+    reaction: emoji || ''};
+}
+
 function turns(ordered, dotMember) {
   const result = [];
   for (const message of ordered) {
@@ -87,6 +99,8 @@ function turns(ordered, dotMember) {
     const text = mine ? withoutMark(plain) : plain;
     const time = Math.floor(Date.parse(message.created_at) / 1000);
     const turn = {id: message.id, mine, text, time, options: choices(message)};
+    const details = interaction(message, dotMember);
+    if (details && details.reaction) turn.reaction = details.reaction;
     const items = rows(attachments);
     if (items.length) turn.rows = items;
     result.push(turn);
@@ -94,8 +108,9 @@ function turns(ordered, dotMember) {
   return result;
 }
 
-function changes(items, sent) {
+function changes(items, sent, dotMember) {
   return {
+    interactions: items.map(item => interaction(item, dotMember)).filter(Boolean),
     deleted: items.filter(item => item.id && item.deleted_at).map(item => item.id),
     receipts: items.filter(item => item.id && !item.deleted_at && sent.has(item.request_id))
       .map(item => ({request: item.request_id, id: item.id}))
@@ -111,7 +126,7 @@ function history(items, dotMember, size, limit, sent = new Set()) {
   const recent = all.slice(-size);
   const first = recent[0] || sorted[0];
   const oldest = first ? first.id : '';
-  return Object.assign(changes(sorted, sent), {
+  return Object.assign(changes(sorted, sent, dotMember), {
     oldest,
     latest: latest(ordered),
     more: !!oldest && (all.length > size || items.length === limit),
@@ -123,7 +138,7 @@ function updates(items, dotMember, sent) {
   const ordered = inOrder(items);
   // Keep the receipts for local sends without echoing the messages.
   const others = ordered.filter(item => !sent.has(item.request_id));
-  return Object.assign(changes(ordered, sent), {
+  return Object.assign(changes(ordered, sent, dotMember), {
     order: ordered.map(item => item.id).filter(Boolean),
     turns: turns(others, dotMember),
     latest: latest(ordered)
@@ -131,9 +146,9 @@ function updates(items, dotMember, sent) {
 }
 
 function sameContent(a, b) {
-  return a.mine === b.mine && a.text === b.text &&
+  return a.mine === b.mine && a.text === b.text && (a.reaction || '') === (b.reaction || '') &&
     JSON.stringify(a.options) === JSON.stringify(b.options) &&
     JSON.stringify(a.rows) === JSON.stringify(b.rows);
 }
 
-module.exports = {history, updates, sameContent, WATCH_MARK};
+module.exports = {history, updates, interaction, sameContent, WATCH_MARK};

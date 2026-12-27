@@ -11,6 +11,8 @@ typedef struct {
   void (*color)(int32_t color);
   void (*transcript)(int32_t turn, const char* text);
   void (*status)(int32_t turn, State state, const char* emoji);
+  void (*read_receipt)(int32_t turn);
+  void (*reaction)(int32_t turn, int32_t number, const char* emoji);
   void (*error)(int32_t turn, const char* error);
   void (*history)(HistoryStatus status);
   void (*older)(bool mine, const char* text, int32_t number, time_t sent, int32_t after);

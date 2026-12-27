@@ -83,11 +83,14 @@ module.exports = function timeline() {
 
   function latest(message, snapshot, order) {
     let entry = byId(message.id);
+    // An older text fetch can finish after a targeted reaction refresh.
+    if (entry && entry.version > snapshot.version) message.reaction = entry.message.reaction;
     if (!entry) {
       entry = insertLive(message.id, snapshot, order);
     } else if (entry.removed || ((entry.live || entry.delivered) && sameContent(entry.message, message))) {
       return;
     }
+    if (message.mine && !entry.version) entry.version = snapshot.version;
     entry.message = message;
     entry.live = true;
     return entry;
@@ -103,6 +106,7 @@ module.exports = function timeline() {
       let entry = byId(message.id);
       if (entry && (entry.live || entry.removed)) continue;
       if (entry) {
+        if (entry.version) message.reaction = entry.message.reaction;
         index = entries.indexOf(entry);
       } else {
         entry = {number: ++nextNumber, turn: 0};
@@ -123,7 +127,7 @@ module.exports = function timeline() {
   }
 
   return {
-    local, confirm, latest, merge, olderNeighbor, recent, firstSent, remove,
+    local, confirm, latest, merge, olderNeighbor, recent, firstSent, remove, byId,
     lookup(number) {
       const entry = byNumber(number);
       return entry && !entry.removed && entry.message;

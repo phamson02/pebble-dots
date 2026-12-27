@@ -1,4 +1,7 @@
 const TOPIC = 'calpico-chatgpt-messaging';
+const ROOM_UPDATES = new Set([
+  'calpico-room-read-receipt', 'calpico-room-read', 'calpico-room-metadata-update', 'calpico-room-update'
+]);
 const INITIAL_RETRY = 2000;
 const MAX_RETRY = 30000;
 const STABLE_CONNECTION = 60000;
@@ -62,7 +65,12 @@ module.exports = function subscribe(api, room, handlers) {
     } else if (signal.type === 'calpico-message-add' || signal.type === 'calpico-message-update') {
       const sender = payload.message && payload.message.account_user_id;
       const reply = signal.type === 'calpico-message-add' && (!sender || sender === room.member);
-      handlers.changed(reply);
+      const id = payload.message_id || (payload.message && payload.message.id);
+      // Only your own messages can carry a reaction from the Dot.
+      const reacted = signal.type === 'calpico-message-update' && sender !== room.member;
+      handlers.changed(reply, reacted && typeof id === 'string' ? id : '');
+    } else if (ROOM_UPDATES.has(signal.type)) {
+      handlers.receipt();
     }
   }
 

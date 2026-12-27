@@ -75,9 +75,13 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
     if (path === '/messaging/rooms/r') return room;
     if (path === '/messaging/rooms/r/messages' && body)
       return {id: 'q', request_id: body.request_id};
-    const query = path.match(/^\/messaging\/rooms\/r\/messages\?limit=(\d+)(?:&(before|after)=(.+))?$/);
+    const query = path.match(/^\/messaging\/rooms\/r\/messages\?limit=(\d+)(?:&(before|after|around)=(.+))?$/);
     if (query) {
       const [, limit, direction, cursor] = query;
+      if (direction === 'around') {
+        const message = replies.concat(history).find(item => item.id === decodeURIComponent(cursor));
+        return {items: message ? [message] : []};
+      }
       if (direction !== 'after') {
         const newer = history.findIndex(old => old.id === cursor) + 1;
         return {items: history.slice(newer, newer + Number(limit))};
@@ -171,7 +175,7 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
     return new Promise(resolve => events.configmessage({data, respond: resolve}));
   }
   return {
-    storage, packets, calls, replies, history, config, timers, sockets, attempts, logs,
+    storage, packets, calls, replies, history, room, config, timers, sockets, attempts, logs,
     setTime(ms) { now = ms; },
     dropWhen(predicate) { drop = predicate; },
     ask(turn, text = 'Question', number = 0) {

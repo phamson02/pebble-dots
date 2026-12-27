@@ -9,6 +9,7 @@ module.exports = function question(number, text, picked, marked) {
 
   return {
     request,
+    get id() { return after; },
     get sending() { return phase === 'sending'; },
     get waiting() { return phase === 'waiting'; },
     confirm(id) {

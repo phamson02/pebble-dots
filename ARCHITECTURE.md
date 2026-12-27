@@ -46,7 +46,7 @@ The conversation keeps the newest watch question and the turn of the most recent
 | Sending | A new question or another attempt at a failed send | Nothing while the request is in flight |
 | Failed | The send failed without a receipt | The original request with the same ID |
 | Waiting | A matching receipt arrived, even after an error | Reading the room from the existing cursor |
-| Replayable | A reply for this turn entered the delivery queue | Local delivery of that reply |
+| Replayable | A reply or Dot reaction for this turn entered the delivery queue | Local delivery of that response |
 
 A read error leaves the send confirmed. Deleting the replayable reply returns the question to waiting. AppMessage acknowledges packet delivery, but the watch can still run out of memory storing the text. That is why Select can replay an acknowledged answer.
 
@@ -60,11 +60,19 @@ An opening page can arrive after the user has already sent a question. For examp
 
 Only an explicit deletion produces `REMOVE`. Only a verified room switch produces `CLEAR`. `READY` clears the chat as well, because message and transfer numbers start again with the phone's code. History can pause at an interrupted transfer while the current room continues to accept questions.
 
+### Reactions and read receipts
+
+The phone reads the verified Dot member's entry in a question's `reactions` map before filtering out the watch's own text. History carries the emoji on the last chunk. Live changes use `NUMBER` and `REACTION`, with an empty string for removal. Only the first response to the pending question carries a positive `TURN` on a reaction packet. Its number must match `-TURN`. A later replacement or removal changes the display without restarting the wait. A later text reply follows the normal delivery path, so iOS refreshes go on until it arrives or they reach their limit.
+
+Message updates can refer to an ID behind the forward cursor. [follow.js](src/pkjs/follow.js) fetches the original message with `around` and checks its exact ID. A separate queue combines repeated notifications while a request is in flight. Forward reads continue independently. The phone numbers requests when they start so an old result cannot overwrite a newer reaction.
+
+Room notifications prompt a read of the Dot member's `last_read_at`. The phone compares this with the question's server `created_at`, even if the receipt arrives before the POST finishes. A `READ` packet applies to one turn and stays latched while that turn is pending. Typing and polling never change the read receipt.
+
 ## Watch
 
 [phone.c](src/c/phone.c) assembles chunks and calls the handlers registered in [main.c](src/c/main.c). [question.c](src/c/question.c) owns the watch turn, retry text, timeouts and iOS refresh timer. It tracks idle, transcribing, sending, waiting and failed. Typing and polling change what the user sees while the phase stays waiting. Starting a follow-up recording preserves the pending question until the user submits the recording.
 
-For live messages, `chat_store_latest` reports whether it added, updated, ignored or could not store the text. Only a newly stored reply for the current turn ends its wait. An older edit can fail to fit without failing the new question.
+For live messages, `chat_store_latest` reports whether it added, updated, ignored or could not store the text. A newly stored reply or a Dot reaction to the current question ends its wait. An older edit can fail to fit without failing the new question.
 
 [chat.c](src/c/chat.c) owns the message buffer, selection, history timeout and animation timers. It passes a snapshot of the screen state to [render.c](src/c/render.c). Layout computes the boxes used for drawing and hit testing. Drawing reads those boxes without updating the chat. [card.c](src/c/card.c) measures and paints structured rows and choices, and finds the box of a choice for taps and button presses. [flow.c](src/c/flow.c) fits all of this to the shape of the screen. Its functions take a `Page`: the scroll position where the content was measured, and the one where the screen rests.
 

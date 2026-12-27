@@ -18,12 +18,16 @@ function requestId() {
     Math.floor(Math.random() * 16).toString(16));
 }
 
+function isDotRoom(room, id) {
+  return room && room.id === id && room.type === 'DM' && room.app_source === 'chatgpt:messaging' &&
+    typeof room.aeon_id === 'string' && room.aeon_id.length > 0 && Array.isArray(room.members);
+}
+
 function checkRoom(room, profile) {
-  if (room.id !== profile.messaging_room_id || room.aeon_id !== profile.id ||
-      room.type !== 'DM' || room.app_source !== 'chatgpt:messaging' || !Array.isArray(room.members)) {
+  if (!isDotRoom(room, profile.messaging_room_id) || room.aeon_id !== profile.id) {
     throw 'Could not verify the Dot room';
   }
-  const member = room.members.find(person => person.aeon_id === profile.id && person.account_user_id);
+  const member = room.members.find(person => person && person.aeon_id === profile.id && person.account_user_id);
   if (!member) throw 'Could not verify the Dot member';
   const name = profile.display_name || member.name;
   const {appearance} = profile.avatar_manifest || {};
@@ -33,6 +37,22 @@ function checkRoom(room, profile) {
     name: typeof name === 'string' ? name.trim() : '',
     color: appearance && appearance.color || profile.color
   };
+}
+
+function dotReadTime(room, saved) {
+  if (!isDotRoom(room, saved.id) || !Array.isArray(room.read_receipts)) return 0;
+  const matches = room.members.some(person => person && person.aeon_id === room.aeon_id &&
+    person.account_user_id === saved.member);
+  if (!matches) return 0;
+  let latest = 0;
+  for (const receipt of room.read_receipts) {
+    if (!receipt || receipt.account_user_id !== saved.member) continue;
+    const date = receipt.last_read_at;
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(date)) continue;
+    const time = Date.parse(date);
+    if (time > latest) latest = time;
+  }
+  return latest;
 }
 
 function verifyDot(request) {
@@ -100,12 +120,15 @@ function client(tokens, onRenew, onReject) {
       body.reply_to = {message_id: question.picked.message};
       body.message_metadata = {option_picker: {selection: question.picked.selection}};
     }
-    const matches = item => item.id && item.request_id === question.id && !item.deleted_at;
+    const matches = item => item && item.id && item.request_id === question.id && !item.deleted_at;
+    const receipt = item => ({
+      id: item.id, createdAt: typeof item.created_at === 'string' ? item.created_at : undefined
+    });
 
     function post(retry) {
       return request(roomPath(room.id) + '/messages', {json: body, timeoutError: SEND_TIMEOUT}).then(message => {
         if (!matches(message)) throw UNCONFIRMED;
-        return message.id;
+        return receipt(message);
       }).catch(error => {
         if (connection.closed || (error !== SEND_TIMEOUT && error !== UNCONFIRMED && !isTemporary(error))) {
           throw error;
@@ -113,7 +136,7 @@ function client(tokens, onRenew, onReject) {
         // ChatGPT may have saved the message before the connection dropped.
         return read(room).then(items => {
           const accepted = items.find(matches);
-          if (accepted) return accepted.id;
+          if (accepted) return receipt(accepted);
           if (retry && error === SEND_TIMEOUT) return post(false);
           throw error === SEND_TIMEOUT ? UNCONFIRMED : error;
         });
@@ -141,6 +164,14 @@ function client(tokens, onRenew, onReject) {
     },
     since(room, after) {
       return read(room, 'after', after).then(items => messages.updates(items, room.member, sent));
+    },
+    around(room, id) {
+      if (typeof id !== 'string' || !id) return Promise.resolve(null);
+      return read(room, 'around', id).then(items => items.find(item => item && item.id === id) || null);
+    },
+    readCursor(room) {
+      if (!room || !room.id || !room.member) return Promise.resolve(0);
+      return request(roomPath(room.id)).then(result => dotReadTime(result, room));
     },
     speak(text, onPart) {
       return request('/read-aloud/synthesize?format=opus', {json: {message_parts: [text]}, onPart});

@@ -1,5 +1,5 @@
 const {format, checkTranscript} = require('./format');
-const {cut} = require('./limits');
+const {cut, byteLength} = require('./limits');
 const colors = require('../colors');
 
 const CHUNK_SIZE = 400;
@@ -47,6 +47,18 @@ function packets(text, kind, extra) {
   return result;
 }
 
+// Keep a complete emoji in the watch's 16-byte buffer. A very long joined
+// sequence falls back to its first symbol rather than a broken UTF-8 string.
+function symbol(emoji) {
+  return byteLength(emoji) <= 15 ? emoji : Array.from(emoji)[0];
+}
+
+function messageParts(message, kind, extra) {
+  const parts = packets(format(message), kind, extra);
+  if (message.mine) parts[parts.length - 1].REACTION = symbol(message.reaction || '');
+  return parts;
+}
+
 module.exports = {
   History,
   checkTranscript,
@@ -55,6 +67,11 @@ module.exports = {
     return enqueue([{READY: 1, IOS: Number(isIOS)}]);
   },
   remove(number) { return enqueue([{REMOVE: number}]); },
+  read(turn) { return enqueue([{TURN: turn, READ: 1}]); },
+  reaction(number, emoji, turn) {
+    const packet = {NUMBER: number, REACTION: symbol(emoji), TURN: turn};
+    return {number, turn, reaction: true, send: () => enqueue([packet])};
+  },
   clear() { return enqueue([{CLEAR: 1}]); },
   transcript(turn, text) { return enqueue([{TURN: turn, QUESTION: text}]); },
   dot(room) {
@@ -77,14 +94,14 @@ module.exports = {
   error(turn, text) { return enqueue([{TURN: turn, ERROR: text}]); },
   older(message, number, after) {
     const kind = message.mine ? Kind.QUESTION : Kind.REPLY;
-    return enqueue(packets(format(message), kind, {
+    return enqueue(messageParts(message, kind, {
       NUMBER: number, AFTER: after, TIME: message.time || 0
     }));
   },
   latest(entry) {
     const {message, turn, number} = entry;
     const kind = message.mine ? Kind.NEW_QUESTION : Kind.NEW_REPLY;
-    const parts = packets(format(message), kind, {
+    const parts = messageParts(message, kind, {
       TURN: turn, NUMBER: number, TIME: message.time || 0
     });
     // Only a different, acknowledged version makes this an edit. Select replays the same version.

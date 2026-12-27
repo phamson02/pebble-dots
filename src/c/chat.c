@@ -14,6 +14,7 @@
 #define FRAME_MS 80
 #define HEIGHT_LIMIT 24000
 #define ERROR_SIZE 96
+#define REACTION_SIZE 16
 #define HISTORY_LIMIT_MS (60 * 1000)
 #define SAME_REPLY_S 15
 // Menus need memory too, and so does a copy of the longest message, to draw it or show it in full.
@@ -47,9 +48,10 @@ static bool prv_dots_shown(void) {
 
 bool chat_needs_setup(void) { return s_needs_setup; }
 
-static bool prv_receipt_shown(void) {
-  return question_waiting() && question_display() != StateTranscribing && s_chat.count &&
-         s_chat.messages[s_chat.count - 1].mine;
+static Receipt prv_receipt(void) {
+  if (!s_chat.count) return ReceiptNone;
+  const Message* last = &s_chat.messages[s_chat.count - 1];
+  return last->mine ? question_receipt(last->number) : ReceiptNone;
 }
 
 static GRect prv_port(void) { return voice_port(scroll_view(&s_chat.scroll)); }
@@ -174,7 +176,7 @@ static ChatView* prv_view(void) {
       .needs_setup = s_needs_setup,
       .loaded = s_chat.loaded,
       .collapsed = s_collapsed,
-      .receipt = prv_receipt_shown(),
+      .receipt = prv_receipt(),
       .dots = prv_dots_shown(),
       .eyes = prv_mood() != EyesHidden,
       .new_message = chat_can_talk() && s_chat.picked == DRAFT,
@@ -271,6 +273,7 @@ static void prv_text_changed(int i) {
   const Message old = *message;
   *message = render_measure(old.mine, old.text, old.number);
   message->text = old.text;
+  message->reaction = old.reaction;
   message->time = old.time;
   // It keeps its place and height until the next layout, which starts from what is on screen.
   message->box.origin = old.box.origin;
@@ -425,8 +428,13 @@ static void prv_insert(int index, Message message) {
   prv_shift_items(index, 1);
 }
 
+static void prv_free_message(Message* message) {
+  free(message->text);
+  free(message->reaction);
+}
+
 static void prv_remove(int index) {
-  free(s_chat.messages[index].text);
+  prv_free_message(&s_chat.messages[index]);
   s_chat.count--;
   memmove(s_chat.messages + index, s_chat.messages + index + 1,
           (s_chat.count - index) * sizeof(Message));
@@ -445,7 +453,8 @@ void chat_remove(int32_t number) {
 // older ones, and the message at index 0 can't.
 static bool prv_remove_older(int* index) {
   if (!*index) return false;
-  s_chat.layout.full_height -= s_chat.messages[0].full_height + GAP;
+  const Message* oldest = &s_chat.messages[0];
+  s_chat.layout.full_height -= (oldest->mine ? oldest->box.size.h : oldest->full_height) + GAP;
   prv_remove(0);
   --*index;
   s_more = false;
@@ -501,7 +510,7 @@ static bool prv_replace_message(int i, const char* text) {
 
 void chat_clear(void) {
   while (s_chat.count) {
-    free(s_chat.messages[--s_chat.count].text);
+    prv_free_message(&s_chat.messages[--s_chat.count]);
   }
   s_chat.picked = NONE;
   nav_reset();
@@ -564,6 +573,26 @@ void chat_load_older(void) {
   }
 }
 
+bool chat_store_reaction(int32_t number, const char* emoji, bool answer) {
+  const int i = prv_find(number);
+  if (i < 0 || !s_chat.messages[i].mine || strlen(emoji) >= REACTION_SIZE) return false;
+  Message* message = &s_chat.messages[i];
+  if (!emoji[0]) {
+    if (!message->reaction) return false;
+    free(message->reaction);
+    message->reaction = NULL;
+  } else {
+    if (!message->reaction) {
+      message->reaction = malloc(REACTION_SIZE);
+      if (!message->reaction) return false;
+    } else if (!strcmp(message->reaction, emoji)) {
+      return answer;
+    }
+    strcpy(message->reaction, emoji);
+  }
+  return true;
+}
+
 ChatChange chat_store_latest(bool mine, const char* text, int32_t number, time_t sent, bool edit) {
   const int old = prv_find(number);
   if (old >= 0) return prv_replace_message(old, text) ? ChatUpdated : ChatNoRoom;
@@ -592,6 +621,15 @@ void chat_show_latest(bool mine, bool first, bool answer) {
     if (first && !more && !quiet_time_is_active()) vibes_short_pulse();
     light_enable_interaction();
   }
+}
+
+void chat_show_reaction(void) {
+  chat_layout();
+  if (voice_open()) return;
+  // Text that follows shows by itself only from the end of the chat.
+  nav_go(NavEnd);
+  if (!quiet_time_is_active()) vibes_short_pulse();
+  light_enable_interaction();
 }
 
 // Down enters a message's suggested replies, and Up leaves them again.
@@ -665,6 +703,6 @@ void chat_unload(Window* window) {
   layer_destroy(s_clip_layer);
   prv_show_picture(false);
   while (s_chat.count) {
-    free(s_chat.messages[--s_chat.count].text);
+    prv_free_message(&s_chat.messages[--s_chat.count]);
   }
 }

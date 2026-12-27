@@ -1,5 +1,5 @@
 const {isTemporary} = require('./chatgpt/session');
-const {sameContent} = require('./chatgpt/messages');
+const {interaction, sameContent} = require('./chatgpt/messages');
 const subscribe = require('./chatgpt/live');
 const mark = require('./profile');
 
@@ -7,6 +7,7 @@ const QUIET = 5 * 60 * 1000;
 // ChatGPT repeats the signal every one to three seconds, and doesn't say when it ends.
 const TYPING_TIMEOUT = 5000;
 const REPLY_SILENCE = 10000;
+const RECHECK_MS = 30000;
 
 function pollDelay(elapsed, slow) {
   if (elapsed > QUIET) return 60000;
@@ -23,6 +24,9 @@ module.exports = function follow(api, room, handlers) {
   let connected = false;
   let heartbeat = null;
   let pollTimer, quietTimer, typingTimer, signalTimer;
+  const pending = new Set();
+  let refreshing = false;
+  let sequence = 0;
 
   const stream = subscribe(api, room, {
     connected(ready) {
@@ -41,7 +45,10 @@ module.exports = function follow(api, room, handlers) {
       read();
     },
     typing: onHeartbeat,
-    changed(reply) {
+    receipt() {
+      if (handlers.needsReceipt()) refresh('');
+    },
+    changed(reply, id) {
       mark(reply ? 'notify_reply' : 'notify_change');
       if (reply) {
         clearTimeout(signalTimer);
@@ -50,8 +57,40 @@ module.exports = function follow(api, room, handlers) {
         if (heartbeat) heartbeat.followup = false;
       }
       read(true);
+      if (id) refresh(id);
     }
   });
+
+  // An update may refer to a question behind the forward cursor. Coalesce
+  // repeated signals while a fetch runs. These lookups never move the cursor
+  // or block delivery of new replies. The empty key refreshes the room.
+  function refresh(id) {
+    pending.add(id);
+    drain();
+  }
+
+  function drain() {
+    if (refreshing || stopped || !pending.size) return;
+    refreshing = true;
+    const id = pending.values().next().value;
+    pending.delete(id);
+    const version = ++sequence;
+    mark(id ? 'target' : 'cursor');
+    const lookup = id ? api.around(room, id) : api.readCursor(room);
+    lookup.then(value => {
+      if (stopped || !value) return;
+      if (!id) return handlers.readThrough(value);
+      if (pending.has(id)) return;
+      const details = interaction(value, room.member);
+      if (details) handlers.details(details, version);
+    }).catch(() => {
+      // A missed reaction or receipt must not fail a send.
+      mark('refresh_failed');
+    }).then(() => {
+      refreshing = false;
+      drain();
+    });
+  }
 
   // PebbleKit JS cannot ping. Expect Dot activity once per send, never on an idle chat.
   function checkSocket() {
@@ -92,6 +131,8 @@ module.exports = function follow(api, room, handlers) {
       read();
     }
     failures = 0;
+    part.question = after;
+    part.recheckAt = Date.now() + REPLY_SILENCE;
     part.checkOnConnect = !connected;
     if (connected) checkSocket();
     reportStatus();
@@ -120,6 +161,24 @@ module.exports = function follow(api, room, handlers) {
     part.waiting = false;
     part.updated = 0;
     handlers.fail(error);
+  }
+
+  function reacted() {
+    if (!part) return;
+    clearTimeout(signalTimer);
+    clearTyping();
+    part.waiting = false;
+    part.checkOnConnect = false;
+    touch();
+  }
+
+  // A missed socket event can leave us reading strictly after the question
+  // that changed. Use existing polls to bound recovery traffic while waiting.
+  function recheck(news) {
+    if (!part.waiting || !part.question || Date.now() < part.recheckAt) return;
+    part.recheckAt = Date.now() + RECHECK_MS;
+    if (!news.order.includes(part.question)) refresh(part.question);
+    if (handlers.needsReceipt()) refresh('');
   }
 
   function clearTyping() {
@@ -207,6 +266,7 @@ module.exports = function follow(api, room, handlers) {
     const current = part;
     // A local send and its server receipt can each race this read.
     const snapshot = handlers.snapshot();
+    snapshot.version = ++sequence;
     current.reading = true;
     const tracing = current.waiting;
     if (tracing) mark('read', snapshot.accepted);
@@ -215,8 +275,9 @@ module.exports = function follow(api, room, handlers) {
       if (current !== part) return;
       failures = 0;
       latest = news.latest || latest;
-      handlers.received(news);
+      handlers.received(news, snapshot.version);
       const updated = show(news, snapshot);
+      recheck(news);
       schedule(notified && !updated);
     }).catch(error => {
       if (tracing) mark('read_failed', snapshot.accepted);
@@ -232,7 +293,7 @@ module.exports = function follow(api, room, handlers) {
   return {
     // The opening history can arrive after a question has already started this.
     start(after) { if (!part) begin(after); },
-    expect, stop,
+    expect, stop, reacted,
     refresh() { read(); }
   };
 };
