@@ -1,4 +1,4 @@
-> **Testing WebAssembly and watch playback on an iPhone?** [Download Wasm Check for Pebble](https://raw.githubusercontent.com/phamson02/pebble-dots/wasm-check/wasm-check/wasm-check.pbw?v=1.1.0) and follow the [one-minute test](wasm-check/README.md). Wasm Check installs separately from Dots and needs no sign-in.
+> **Testing WASM, JavaScript and watch playback on an iPhone?** [Download Wasm Check for Pebble](https://raw.githubusercontent.com/phamson02/pebble-dots/wasm-check/wasm-check/wasm-check.pbw?v=1.2.0) and follow the [one-minute test](wasm-check/README.md). Wasm Check installs separately from Dots and needs no sign-in.
 
 # Dots for Pebble
 

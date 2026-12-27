@@ -32,3 +32,8 @@ data['voice'] = struct.pack('<H', delay // 3) + b''.join(
     struct.pack('<H', len(frame)) + frame for frame in packets[2:])
 encoded = {k: base64.b64encode(v).decode('ascii') for k, v in data.items()}
 Path('src/pkjs/assets.js').write_text('module.exports = ' + json.dumps(encoded) + ';\n')
+
+# Keep the generated factory in a separate lazy module. Never evaluate source at runtime.
+js = asset('opus.js')
+assert hashlib.sha256(js).hexdigest() == 'da9f4eb5f0766fc8d120fe3c177ae66ce4aa3d5a8974f7d5e4ba88499b3c9555'
+Path('src/pkjs/opus-js.js').write_bytes(js + b'\nmodule.exports = instantiate;\n')

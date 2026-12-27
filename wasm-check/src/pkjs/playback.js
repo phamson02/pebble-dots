@@ -1,5 +1,6 @@
 // Same filter, ADPCM state and packet size as Dots Read aloud.
 const adpcm = require('../../../src/pkjs/adpcm');
+const openDecoder = require('./decoder');
 const SAMPLES = 80000;
 const CHUNK = 3800;
 const RATE = 16000;
@@ -7,15 +8,9 @@ const LOW_CUT = 1 - Math.exp(-2 * Math.PI * 400 / RATE);
 let current = null;
 let lastId = 0;
 
-function reader(bytes) {
-  const assets = require('./assets');
-  const module = new WebAssembly.Module(bytes(assets.module));
-  const d = new WebAssembly.Instance(module, {env: {cos: Math.cos}}).exports;
-  if (d.init() !== 0) throw Error('Opus init');
-  const heap = new Uint8Array(d.memory.buffer);
-  const input = d.input();
-  const output = new Float32Array(d.memory.buffer, d.output(), 320);
-  const voice = bytes(assets.voice);
+function reader(bytes, useJS) {
+  const {decode, output} = openDecoder(useJS, bytes, {});
+  const voice = bytes(require('./assets').voice);
   let pos = 2;
   let offset = output.length;
   let skip = voice[0] | voice[1] << 8;
@@ -24,12 +19,7 @@ function reader(bytes) {
 
   function sample() {
     while (offset === output.length) {
-      const count = voice[pos] | voice[pos + 1] << 8;
-      pos += 2;
-      if (!count || count > 4096 || pos + count > voice.length) throw Error('Opus packet');
-      heap.set(voice.subarray(pos, pos + count), input);
-      pos += count;
-      if (d.decode(count) !== output.length) throw Error('Opus decode');
+      pos = decode(voice, pos);
       offset = Math.min(skip, output.length);
       skip -= offset;
     }
@@ -54,13 +44,13 @@ function stop(id) {
   current = null;
 }
 
-function start(id, bytes) {
+function start(id, bytes, useJS) {
   // Watch retries the request until the first audio arrives. Preserve codec state.
   if (id === lastId) return;
   stop();
   lastId = id;
   const job = current = {id, timer: null};
-  let sent = 0, until = 0, read;
+  let sent = 0, until = 0, read, workMs = 0;
 
   function fail(code) {
     if (current !== job) return;
@@ -77,11 +67,15 @@ function start(id, bytes) {
       return;
     }
     const n = Math.min(CHUNK, SAMPLES - sent);
+    const began = Date.now();
     let packet;
     try {
       packet = {PLAY: id, INDEX: sent / CHUNK, SOUND: read(n)};
     } catch (e) { return fail(1); }
+    // Count time spent producing the clip, excluding transport and pacing.
+    workMs += Math.max(0, Date.now() - began);
     sent += n;
+    if (sent === SAMPLES) packet.CLIP_MS = workMs;
     until = Math.max(until, Date.now()) + n * 1000 / RATE;
 
     // Reuse the same bytes on a lost ACK. The watch drops duplicate indices.
@@ -96,7 +90,7 @@ function start(id, bytes) {
     send(3);
   }
 
-  try { read = reader(bytes); } catch (e) { return fail(1); }
+  try { read = reader(bytes, useJS); } catch (e) { return fail(1); }
   next();
 }
 

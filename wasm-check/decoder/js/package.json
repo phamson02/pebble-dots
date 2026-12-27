@@ -1,0 +1,9 @@
+{
+  "name": "wasm-check-decoder",
+  "private": true,
+  "devDependencies": {
+    "binaryen": "134.0.0",
+    "acorn": "8.19.2",
+    "terser": "5.51.4"
+  }
+}

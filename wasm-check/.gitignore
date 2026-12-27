@@ -1,3 +1,4 @@
 /build/
 /src/pkjs/assets.js
 !/wasm-check.pbw
+/src/pkjs/opus-js.js

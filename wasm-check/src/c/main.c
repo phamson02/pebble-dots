@@ -10,7 +10,8 @@ static Window* window;
 static AppTimer* timer;
 static uint16_t run_id;
 static int attempts;
-static int result;
+static int result, wasm;
+static char clip[24];
 static char timings[2][24];
 
 enum { WAITING = 0, PASS = 1, ABSENT = 2, BAD_PCM = 10, TIMEOUT = 11, LINK_ERROR = 12 };
@@ -37,13 +38,19 @@ static void draw(Layer* layer, GContext* ctx) {
   const int mid = bounds.size.h / 2;
   const bool pending = result == WAITING;
   const bool link = result >= TIMEOUT;
-  const char* title = pending            ? "WAIT"
-                      : link             ? "RETRY"
-                      : result == PASS   ? "PASS"
-                      : result == ABSENT ? "NO WASM"
-                                         : "FAILED";
+  const bool fallback = wasm > PASS;
+  const char* title = pending          ? "WAIT"
+                      : link           ? "RETRY"
+                      : result != PASS ? "JS FAILED"
+                      : fallback       ? "JS PASS"
+                                       : "WASM PASS";
+  char heading[24] = "Wasm Check";
+  if (fallback) {
+    snprintf(heading, sizeof(heading), wasm == ABSENT ? "NO WASM (%02d)" : "WASM failed (%02d)",
+             wasm);
+  }
   graphics_context_set_text_color(ctx, GColorBlack);
-  line(ctx, mid - 74, w, "Wasm Check", FONT_KEY_GOTHIC_18_BOLD);
+  line(ctx, mid - 74, w, heading, FONT_KEY_GOTHIC_18_BOLD);
   graphics_context_set_fill_color(ctx,
                                   PBL_IF_COLOR_ELSE(result == PASS    ? GColorDarkGreen
                                                     : pending || link ? GColorCobaltBlue
@@ -57,7 +64,7 @@ static void draw(Layer* layer, GContext* ctx) {
   char code[24];
   snprintf(code, sizeof(code), "Code %02d", result);
   line(ctx, mid + 16, w,
-       result == PASS ? timings[1]
+       result == PASS ? (clip[0] ? clip : timings[1])
        : pending      ? "Please wait"
                       : code,
        FONT_KEY_GOTHIC_18);
@@ -97,20 +104,28 @@ static int value(DictionaryIterator* it, uint32_t key) {
   }
 }
 
+#ifdef PBL_SPEAKER
+static uint16_t play_id;
+#endif
+
 static void receive(DictionaryIterator* it, void* context) {
 #ifdef PBL_SPEAKER
   if (result == PASS && playback_active()) {
+    if (value(it, MESSAGE_KEY_PLAY) != play_id) return;
+    int ms = value(it, MESSAGE_KEY_CLIP_MS);
+    if (ms >= 0) snprintf(clip, sizeof(clip), "Clip %d ms", ms);
     Tuple* sound = dict_find(it, MESSAGE_KEY_SOUND);
     const bool valid = sound && sound->type == TUPLE_BYTE_ARRAY;
-    playback_receive(value(it, MESSAGE_KEY_PLAY), value(it, MESSAGE_KEY_INDEX),
-                     valid ? sound->value->data : NULL, valid ? sound->length : 0,
-                     value(it, MESSAGE_KEY_ERROR));
+    playback_receive(play_id, value(it, MESSAGE_KEY_INDEX), valid ? sound->value->data : NULL,
+                     valid ? sound->length : 0, value(it, MESSAGE_KEY_ERROR));
     return;
   }
 #endif
   if (result != WAITING || value(it, MESSAGE_KEY_RUN) != run_id) return;
   int status = value(it, MESSAGE_KEY_RESULT);
-  if (status < PASS || status > BAD_PCM) return;
+  int original = value(it, MESSAGE_KEY_WASM);
+  if (status < PASS || status > BAD_PCM || original < PASS || original > BAD_PCM) return;
+  if (original == PASS && status != PASS) return;
   if (status == PASS) {
     int init = value(it, MESSAGE_KEY_INIT_MS);
     int decode = value(it, MESSAGE_KEY_DECODE_MS);
@@ -118,6 +133,7 @@ static void receive(DictionaryIterator* it, void* context) {
     snprintf(timings[0], sizeof(timings[0]), "Init %d ms", init);
     snprintf(timings[1], sizeof(timings[1]), "Opus %d ms", decode);
   }
+  wasm = original;
   finish(status);
 }
 
@@ -136,14 +152,14 @@ static void poll(void* context) {
 }
 
 #ifdef PBL_SPEAKER
-static uint16_t play_id;
-
 void playback_changed(void) { layer_mark_dirty(window_get_root_layer(window)); }
 
 void playback_command(uint16_t id, bool stop) {
   DictionaryIterator* it;
   if (app_message_outbox_begin(&it) == APP_MSG_OK) {
     dict_write_uint16(it, stop ? MESSAGE_KEY_STOP : MESSAGE_KEY_PLAY, id);
+    // The companion may have restarted since the test, especially while locked.
+    if (!stop) dict_write_uint8(it, MESSAGE_KEY_USE_JS, wasm != PASS);
     app_message_outbox_send();
   }
 }
@@ -155,6 +171,8 @@ static void start(ClickRecognizerRef recognizer, void* context) {
   playback_cancel();
 #endif
   if (timer) return;
+  wasm = WAITING;
+  clip[0] = 0;
   if (result == LINK_ERROR && app_message_open(INBOX_SIZE, 32) != APP_MSG_OK) {
     finish(LINK_ERROR);
     return;
@@ -172,6 +190,7 @@ static void select_click(ClickRecognizerRef recognizer, void* context) {
       playback_cancel();
     else {
       play_id = play_id % 32767 + 1;
+      clip[0] = 0;
       playback_start(play_id);
     }
     return;

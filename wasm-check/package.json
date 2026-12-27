@@ -1,6 +1,6 @@
 {
   "name": "wasm-check",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "author": "Dots",
   "keywords": ["pebble-app"],
@@ -17,7 +17,7 @@
     "watchapp": {"watchface": false},
     "capabilities": [],
     "usesPermissions": [],
-    "messageKeys": ["RUN","RESULT","INIT_MS","DECODE_MS","PLAY","STOP","INDEX","SOUND","ERROR"],
+    "messageKeys": ["RUN","RESULT","INIT_MS","DECODE_MS","PLAY","STOP","INDEX","SOUND","ERROR","WASM","USE_JS","CLIP_MS"],
     "resources": {"media": []}
   }
 }

@@ -17,11 +17,27 @@
       if (t.fn) t.fn();
     }
   }
-  const send = payload => events.appmessage({payload});
+  // Simulate a newly woken companion with no cached RUN result. The watch
+  // supplies the decoder it verified before the phone went to sleep.
+  let useJS = Number(scriptArgs[1]) === 1 ? 0 : 1;
+  let coldChunk;
+  Pebble.sendAppMessage = p => { coldChunk = p.SOUND; };
+  send({PLAY: 99});
+  send({STOP: 99});
+  check(coldChunk && coldChunk.length === 1900);
+  function send(payload) {
+    if (payload.PLAY) payload.USE_JS = useJS;
+    events.appmessage({payload});
+  }
   function check(ok) { if (!ok) throw Error('stream assertion'); }
   let stale;
   Pebble.sendAppMessage = (p, ack, nack) => {
-    if (p.RESULT) { check(p.RESULT === 1); ack(); return; }
+    if (p.RESULT) {
+      check(p.RESULT === 1 && p.WASM === Number(scriptArgs[1]));
+      useJS = p.WASM === 1 ? 0 : 1;
+      ack();
+      return;
+    }
     if (p.PLAY === 1) { stale = ack; return; }
     check(p.PLAY === 2 && !p.ERROR);
     calls.push({time: now, p});
@@ -37,10 +53,12 @@
   stale();
   flush();
   check(calls.length === 23 && calls[1].p === calls[2].p);
+  check(coldChunk.join() === calls[0].p.SOUND.join());
   const bytes = new Uint8Array(40000);
   const trace = [];
   for (const call of calls) {
     const p = call.p;
+    check(p.INDEX === 21 ? p.CLIP_MS === 0 : p.CLIP_MS === undefined);
     check(p.SOUND.length === (p.INDEX === 21 ? 100 : 1900));
     check(p.SOUND.every(n => n >= 0 && n <= 255 && n === Math.floor(n)));
     bytes.set(p.SOUND, p.INDEX * 1900);

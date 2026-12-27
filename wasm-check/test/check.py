@@ -13,6 +13,7 @@ with ZipFile('build/wasm-check.pbw') as archive:
     assert archive.testzip() is None
     assert archive.read('LICENSE-libopus.txt') == Path('assets/LICENSE-libopus').read_bytes()
     info = json.loads(archive.read('appinfo.json'))
+    assert info['versionLabel'] == '1.2.0'
     assert not info['usesPermissions']
     assert info['uuid'] == '84a3e7c4-e4c4-4aec-8e54-58e0666f6aac'
     assert len(info['targetPlatforms']) == 7
@@ -60,28 +61,46 @@ with tempfile.TemporaryDirectory() as tmp:
         script.write_text(mock + hook + '\n' + app + '\n' + check)
         args = [jsc, '--useJIT=false', '--useWasm='+('false' if expected==2 else 'true'), str(script)]
         packets = json.loads(subprocess.check_output(args, text=True))
-        assert all(p['RESULT']==expected for p in packets), (expected, packets)
+        # A broken shared fixture blocks both paths. All WASM-specific failures recover.
+        active = 5 if expected == 5 else 1
+        assert all(p['WASM'] == expected and p['RESULT'] == active for p in packets), packets
+        assert all(p['INIT_MS'] >= 0 and p['DECODE_MS'] >= 0 for p in packets)
         print('OK', packets[0])
+
+    # Without Math.fround only the plain JS path should fail.
+    script.write_text(mock + 'Math.fround = undefined;\n' + app + '\n' + check)
+    for wasm, expected in [('true', 1), ('false', 9)]:
+        args = [jsc, '--useJIT=false', '--useWasm='+wasm, str(script)]
+        packets = json.loads(subprocess.check_output(args, text=True))
+        assert all(p['RESULT'] == expected for p in packets), packets
 
     # A real Opus decode and the packaged JS drive the C receiver through a lost ACK.
     encoded = Path(tmp)/'sound.bin'
-    script.write_text(mock + '\n' + app + '\nvar scriptArgs = arguments;\n' +
-                      Path('test/stream.js').read_text())
-    trace = json.loads(subprocess.check_output(
-        [jsc, '--useJIT=false', str(script), '--', str(encoded)], text=True))
+    reference = None
     first_pcm = None
-    timeline = ''.join(f'{int(ms)} {index}\n' for ms, index in trace).encode()
-    for platform in ['EMERY', 'FLINT']:
-        receiver = Path(tmp)/platform
-        subprocess.run(['cc', '-std=c11', '-Wall', '-Werror', '-Itest/fake', '-Isrc/c',
-                        '-DPBL_PLATFORM_'+platform, '-DPBL_SPEAKER', 'test/stream.c',
-                        'src/c/playback.c', '../src/c/adpcm.c', '-o', receiver], check=True)
-        pcm = subprocess.check_output([receiver, encoded], input=timeline)
-        samples = array.array('h', pcm)
-        assert len(samples) == 80000
-        assert -32768 < min(samples) < -16000 and 16000 < max(samples) < 32767
-        assert first_pcm is None or pcm == first_pcm
-        first_pcm = pcm
-        if 'CHECK_PCM' in os.environ:
-            Path(os.environ['CHECK_PCM']).write_bytes(pcm)
-        print(platform, len(pcm), hashlib.sha256(pcm).hexdigest())
+    for code in [1, 2, 6]:
+        hook = dict(cases)[code]
+        script.write_text(mock + hook + '\n' + app + '\nvar scriptArgs = arguments;\n' +
+                          Path('test/stream.js').read_text())
+        trace = json.loads(subprocess.check_output(
+            [jsc, '--useJIT=false', '--useWasm='+('false' if code == 2 else 'true'),
+             str(script), '--', str(encoded), str(code)], text=True))
+        audio = encoded.read_bytes()
+        assert len(audio) == 40000 and (reference is None or reference == audio)
+        reference = audio
+        print('WASM code', code, 'ADPCM', hashlib.sha256(audio).hexdigest())
+        timeline = ''.join(f'{int(ms)} {index}\n' for ms, index in trace).encode()
+        for platform in ['EMERY', 'FLINT']:
+            receiver = Path(tmp)/platform
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Werror', '-Itest/fake', '-Isrc/c',
+                            '-DPBL_PLATFORM_'+platform, '-DPBL_SPEAKER', 'test/stream.c',
+                            'src/c/playback.c', '../src/c/adpcm.c', '-o', receiver], check=True)
+            pcm = subprocess.check_output([receiver, encoded], input=timeline)
+            samples = array.array('h', pcm)
+            assert len(samples) == 80000
+            assert -32768 < min(samples) < -16000 and 16000 < max(samples) < 32767
+            assert first_pcm is None or pcm == first_pcm
+            first_pcm = pcm
+            if 'CHECK_PCM' in os.environ:
+                Path(os.environ['CHECK_PCM']).write_bytes(pcm)
+            print(platform, len(pcm), hashlib.sha256(pcm).hexdigest())
