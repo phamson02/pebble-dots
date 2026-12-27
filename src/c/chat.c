@@ -35,6 +35,7 @@ static bool s_collapsed;
 static bool s_loading;
 static bool s_more;
 static bool s_needs_setup;
+static bool s_away;
 static bool s_history_full;
 static char s_error[ERROR_SIZE];
 static char s_emoji[8];
@@ -42,11 +43,14 @@ static int s_frame;
 
 // The Dot is typing, or your own message is being written down.
 static bool prv_dots_shown(void) {
+  if (s_away) return false;
   const State state = question_display();
   return state == StateTyping || state == StateFollowup || state == StateTranscribing;
 }
 
 bool chat_needs_setup(void) { return s_needs_setup; }
+
+bool chat_away(void) { return s_away; }
 
 static Receipt prv_receipt(void) {
   if (!s_chat.count) return ReceiptNone;
@@ -98,7 +102,7 @@ static void prv_update_button(void) {
 }
 
 bool chat_can_talk(void) {
-  return s_chat.loaded && !s_needs_setup && !voice_open() && !question_sending() &&
+  return s_chat.loaded && !s_needs_setup && !s_away && !voice_open() && !question_sending() &&
          question_display() != StateFailed;
 }
 
@@ -132,6 +136,7 @@ int chat_choice(void) {
 static bool prv_drafting(void) { return voice_open() && s_chat.count; }
 
 static EyesMood prv_mood(void) {
+  if (s_away) return s_needs_setup ? EyesHidden : EyesShut;
   const Message* last = s_chat.count ? &s_chat.messages[s_chat.count - 1] : NULL;
   const bool answered = s_chat.loaded && !s_needs_setup && question_display() == StateIdle &&
                         last && (!last->mine || last->reaction);
@@ -175,6 +180,7 @@ static ChatView* prv_view(void) {
       .loading = s_loading,
       .history_failed = s_chat.history_failed,
       .needs_setup = s_needs_setup,
+      .away = s_away,
       .loaded = s_chat.loaded,
       .collapsed = s_collapsed,
       .receipt = prv_receipt(),
@@ -407,6 +413,15 @@ void chat_set_needs_setup(bool needs_setup) {
   s_needs_setup = needs_setup;
   prv_show_picture(needs_setup);
 }
+
+void chat_set_away(bool away) {
+  const bool at_end = chat_at_end();
+  s_away = away;
+  chat_layout();
+  if (away && at_end && !nav_reaches(s_chat.layout.bottom_y)) nav_go(NavEnd);
+}
+
+void chat_show_end(void) { nav_go(NavEnd); }
 
 void chat_show_error(const char* error) {
   snprintf(s_error, sizeof(s_error), "%s.%s", error,

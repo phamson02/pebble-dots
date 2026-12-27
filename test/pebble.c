@@ -118,6 +118,18 @@ struct AppTimer {
 static AppTimer* s_timers;
 static uint32_t s_now;
 
+static bool s_connected;
+static ConnectionHandler s_connection_changed;
+
+bool connection_service_peek_pebble_app_connection(void) { return s_connected; }
+
+void connection_service_subscribe(ConnectionHandlers handlers) {
+  s_connection_changed = handlers.pebble_app_connection_handler;
+  s_connected = atoi(getenv("CONNECTED"));
+}
+
+void connection_service_unsubscribe(void) { s_connection_changed = NULL; }
+
 // PebbleOS ignores a vibration while another one goes on.
 static uint32_t s_vibe_end;
 
@@ -664,6 +676,7 @@ static void prv_obey(const char* line) {
   if (!strcmp(name, "hold")) prv_press(number, true);
   if (!strcmp(name, "tap")) prv_tap(number);
   if (!strcmp(name, "choose")) prv_choose(rest);
+  if (!strcmp(name, "connect")) s_connection_changed(s_connected = number);
   if (!strcmp(name, "talk")) prv_talk(number);
   if (!strcmp(name, "wait")) prv_wait(number);
   if (!strcmp(name, "memory")) s_free = number;

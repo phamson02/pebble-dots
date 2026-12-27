@@ -18,6 +18,10 @@ void chat_load(Window* window, ChatHandlers handlers);
 void chat_unload(Window* window);
 bool chat_needs_setup(void);
 void chat_set_needs_setup(bool needs_setup);
+// Without the phone, the Dot shuts its eyes and nothing can be sent.
+bool chat_away(void);
+void chat_set_away(bool away);
+void chat_show_end(void);
 void chat_status_changed(void);
 void chat_set_emoji(const char* emoji);
 void chat_show_error(const char* error);

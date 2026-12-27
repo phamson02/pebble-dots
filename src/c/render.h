@@ -69,6 +69,7 @@ typedef struct {
   bool loading;
   bool history_failed;
   bool needs_setup;
+  bool away;
   bool loaded;
   bool collapsed;
   Receipt receipt;
