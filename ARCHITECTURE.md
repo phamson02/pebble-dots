@@ -154,3 +154,7 @@ A mood is a list of poses, each with a duration, a pupil position and whether th
 ## Changing a message type
 
 Start with a synthetic response in [protocol.test.js](test/protocol.test.js). Normalize it in the ChatGPT parser, then decide how the watch should present it. Add a compiled-bundle test in [ui.test.js](test/ui.test.js) for the displayed text and any actions. Run `npm test` and check layout changes in the Emery and Gabbro emulators.
+
+## Releasing
+
+Bump the version in [package.json](package.json) on `main`, then run [publish.yml](.github/workflows/publish.yml) with the release notes. It builds and tests Dots, uploads it to the Pebble app store, then creates the tag and the GitHub release with the same file. It refuses a version that is already released.
