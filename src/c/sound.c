@@ -14,7 +14,7 @@
 static uint32_t s_received;
 static uint32_t s_decoded;
 static bool s_complete;
-static bool s_expired;
+static bool s_cancelled;
 static int s_silent_ms;
 static int16_t s_block[BLOCK_SAMPLES];
 static uint32_t s_block_size;
@@ -40,14 +40,6 @@ static void prv_decode_block(void) {
   s_block_written = 0;
 }
 
-// Only the watch knows when it went silent, so it says so and stops the phone.
-static void prv_expire(void) {
-  speaker_stream_close();
-  s_expired = true;
-  vibes_double_pulse();
-  phone_speak(0);
-}
-
 static void prv_play(void* context) {
   s_timer = NULL;
   if (!sound_playing()) return;
@@ -62,7 +54,9 @@ static void prv_play(void* context) {
   if (!s_block_size && s_complete) {
     speaker_stream_close();
   } else if (s_silent_ms >= EXPIRY_MS) {
-    prv_expire();
+    // Only the watch knows when it went silent, so it says so.
+    sound_cancel();
+    vibes_double_pulse();
   } else {
     s_timer = app_timer_register(PLAY_MS, prv_play, NULL);
   }
@@ -78,7 +72,11 @@ void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) 
     s_block_size = s_block_written = 0;
     s_adpcm = adpcm_start();
   }
-  if (!sound_playing()) return;
+  if (!sound_playing()) {
+    // The phone missed that this reading was cancelled.
+    if (s_cancelled) phone_speak(0);
+    return;
+  }
   for (int i = 0; i < length; i++) g_audio[s_received++ % AUDIO_BUFFER_SIZE] = data[i];
   s_complete = last;
   s_silent_ms = 0;
@@ -87,15 +85,21 @@ void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) 
 
 void sound_stop(void) {
   cancel_timer(&s_timer);
-  s_expired = false;
+  s_cancelled = false;
   speaker_stop();
 }
 
-void sound_ended(bool failed) {
-  // The phone can report a failure that the watch has already noticed.
-  const bool noticed = s_expired;
+void sound_cancel(void) {
   sound_stop();
-  if (failed && !noticed) vibes_double_pulse();
+  s_cancelled = true;
+  phone_speak(0);
+}
+
+void sound_ended(bool failed) {
+  // A failure no longer matters after the watch has cancelled the reading.
+  const bool cancelled = s_cancelled;
+  sound_stop();
+  if (failed && !cancelled) vibes_double_pulse();
 }
 
 bool sound_playing(void) { return speaker_get_status() != SpeakerStatusIdle; }

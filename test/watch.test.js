@@ -395,7 +395,7 @@ test('a reading that stays silent too long fails once, and the phone stops too',
   await watch.wait(31000);
   assert.equal(watch.alarms, 1);
   // The phone can notice at the same time.
-  phone.packets.push({SPEAK: 1});
+  phone.packets.push({TRANSFER: 100, SPEAK: 1});
   await watch.receive();
   assert.equal(watch.alarms, 1);
   await watch.settle();
@@ -406,7 +406,7 @@ test('a reading that stays silent too long fails once, and the phone stops too',
   assert.ok(recording.cancelled);
   assert.equal(phone.packets.length, sent);
   // A new reading can fail again.
-  phone.packets.push({SPEAK: 1});
+  phone.packets.push({TRANSFER: 101, SPEAK: 1});
   await watch.receive();
   assert.equal(watch.alarms, 2);
 });
@@ -433,6 +433,40 @@ test('an acknowledgement that comes after the speaker closed does not cut the so
   assert.deepEqual(await watch.wait(60000), []);
   assert.equal(watch.alarms, 1);
 });
+
+test('a failure that arrives twice is felt once', async t => {
+  const {watch, phone} = await startReading(t);
+  phone.calls.at(-1).breakOff();
+  await watch.receive();
+  assert.equal(watch.alarms, 1);
+  // The phone sends it again if the acknowledgement is lost.
+  phone.packets.push(phone.packets.at(-1));
+  await watch.receive();
+  assert.equal(watch.alarms, 1);
+});
+
+for (const [how, end, alarms] of [
+  ['the watch gives up', watch => watch.wait(31000), 1],
+  ['a new recording starts', watch => watch.hold('select'), 0]
+]) {
+  test('the phone stops reading even if the first stop is lost when ' + how, async t => {
+    const {watch, phone} = await startReading(t);
+    const recording = phone.calls.at(-1);
+    await end(watch);
+    assert.deepEqual(await watch.failSend(), {SPEAK: 0});
+    if (!alarms) await watch.press('back');
+    recording.receive(5500);
+    await tick();
+    await phone.poll(50);
+    await phone.poll(50);
+    await watch.settle();
+    assert.deepEqual(watch.sent.at(-1), {SPEAK: 0});
+    recording.receive(100);
+    await tick();
+    assert.ok(recording.cancelled);
+    assert.equal(watch.alarms, alarms);
+  });
+}
 
 test('a reading that plays to its end does not fail', async t => {
   const {watch, phone} = await startReading(t);
