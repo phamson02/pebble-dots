@@ -199,7 +199,7 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
     },
     receive(packet) { events.appmessage({payload: packet}); },
     submit(turn) { events.appmessage({payload: {DICTATE: 1, TURN: turn}}); },
-    speak(on) { events.appmessage({payload: {SPEAK: on}}); },
+    speak(on) { events.appmessage({payload: {SPEAK: on, READING: 1}}); },
     older() { events.appmessage({payload: {OLDER: 1}}); },
     async poll(delay = 2000) {
       const fn = [...timers.keys()].find(fn => timers.get(fn) === delay);

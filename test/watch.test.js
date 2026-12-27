@@ -374,8 +374,8 @@ async function startReading(t) {
   const phone = boot(signedIn());
   await watch.link(phone);
   await watch.press('back');
-  phone.speak(1);
-  await tick();
+  await watch.act('Read aloud');
+  await watch.settle();
   phone.calls.at(-1).receive(5500);
   await tick();
   await phone.poll(50);
@@ -395,7 +395,7 @@ test('a reading that stays silent too long fails once, and the phone stops too',
   await watch.wait(31000);
   assert.equal(watch.alarms, 1);
   // The phone can notice at the same time.
-  phone.packets.push({TRANSFER: 100, SPEAK: 1});
+  phone.packets.push({READING: 1, SPEAK: 1});
   await watch.receive();
   assert.equal(watch.alarms, 1);
   await watch.settle();
@@ -405,9 +405,13 @@ test('a reading that stays silent too long fails once, and the phone stops too',
   await phone.poll(50);
   assert.ok(recording.cancelled);
   assert.equal(phone.packets.length, sent);
-  // A new reading can fail again.
-  phone.packets.push({TRANSFER: 101, SPEAK: 1});
-  await watch.receive();
+  // A new reading can fail again, but not because of the old one.
+  await watch.act('Read aloud');
+  phone.packets.push({READING: 1, SPEAK: 1});
+  await watch.settle();
+  assert.equal(watch.alarms, 1);
+  phone.calls.at(-1).breakOff();
+  await watch.settle();
   assert.equal(watch.alarms, 2);
 });
 
@@ -417,8 +421,8 @@ test('an acknowledgement that comes after the speaker closed does not cut the so
   await watch.link(phone);
   await watch.press('back');
   phone.holdWhen(p => p.SOUND);
-  phone.speak(1);
-  await tick();
+  await watch.act('Read aloud');
+  await watch.settle();
   phone.calls.at(-1).receive(11000, true);
   await tick();
   await phone.poll(50);
@@ -453,20 +457,44 @@ for (const [how, end, alarms] of [
     const {watch, phone} = await startReading(t);
     const recording = phone.calls.at(-1);
     await end(watch);
-    assert.deepEqual(await watch.failSend(), {SPEAK: 0});
+    assert.deepEqual(await watch.failSend(), {SPEAK: 0, READING: 1});
     if (!alarms) await watch.press('back');
     recording.receive(5500);
     await tick();
     await phone.poll(50);
     await phone.poll(50);
     await watch.settle();
-    assert.deepEqual(watch.sent.at(-1), {SPEAK: 0});
+    assert.deepEqual(watch.sent.at(-1), {SPEAK: 0, READING: 1});
     recording.receive(100);
     await tick();
     assert.ok(recording.cancelled);
     assert.equal(watch.alarms, alarms);
   });
 }
+
+test('a reading that a recording interrupts before its first sound never plays', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await watch.press('back');
+  await watch.act('Read aloud');
+  await watch.settle();
+  const recording = phone.calls.at(-1);
+  await watch.hold('select');
+  assert.deepEqual(await watch.failSend(), {SPEAK: 0, READING: 1});
+  await watch.press('back');
+  recording.receive(5500);
+  await tick();
+  await phone.poll(50);
+  await phone.poll(50);
+  await watch.settle();
+  assert.ok(phone.packets.some(p => p.SOUND));
+  assert.deepEqual(await watch.wait(60000), []);
+  assert.equal(watch.alarms, 0);
+  recording.receive(100);
+  await tick();
+  assert.ok(recording.cancelled);
+});
 
 test('a reading that plays to its end does not fail', async t => {
   const {watch, phone} = await startReading(t);

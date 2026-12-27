@@ -104,6 +104,11 @@ async function open(t, platform = 'emery', textSize = 1) {
     press: button => send('press', Button[button]),
     hold: button => send('hold', Button[button]),
     tap: y => send('tap', y),
+    // Opens the menu of the selected message, and picks an action.
+    async act(label) {
+      await watch.press('select');
+      return send('choose', label);
+    },
     // Both take milliseconds, and pass at once.
     talk: ms => send('talk', ms),
     wait: ms => send('wait', ms),

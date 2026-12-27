@@ -17,8 +17,8 @@ typedef struct {
   void (*history)(HistoryStatus status);
   void (*older)(bool mine, const char* text, int32_t number, time_t sent, int32_t after);
   bool (*latest)(int32_t turn, bool mine, const char* text, int32_t number, time_t sent, bool edit);
-  void (*sound)(const uint8_t* data, uint16_t length, bool first, bool last);
-  void (*reading_ended)(bool failed);
+  void (*sound)(int32_t reading, const uint8_t* data, uint16_t length, bool first, bool last);
+  void (*reading_ended)(int32_t reading, bool failed);
   void (*send_failed)(int32_t turn);
   void (*history_failed)(void);
   void (*packet_done)(bool sent);
@@ -27,6 +27,6 @@ typedef struct {
 void phone_open(PhoneHandlers handlers);
 bool phone_ask(int32_t turn, const char* text, int32_t reply_to);
 void phone_refresh(int32_t turn);
-bool phone_speak(int32_t number);
+bool phone_speak(int32_t number, int32_t reading);
 bool phone_sound(const uint8_t* data, uint16_t length, int32_t index);
 bool phone_older(void);

@@ -119,8 +119,8 @@ module.exports = {
     }
     return {number, turn: message.mine ? 0 : turn, send: deliver};
   },
-  sound(samples, index, last) {
-    return enqueue([{TRANSFER: ++transfer, SOUND: samples, INDEX: index, LAST: last ? 1 : 0}]);
+  sound(reading, samples, index, last) {
+    return enqueue([{READING: reading, TRANSFER: ++transfer, SOUND: samples, INDEX: index, LAST: last ? 1 : 0}]);
   },
-  endReading(failed) { return enqueue([{TRANSFER: ++transfer, SPEAK: failed ? 1 : 0}]); }
+  endReading(reading, failed) { return enqueue([{READING: reading, SPEAK: failed ? 1 : 0}]); }
 };

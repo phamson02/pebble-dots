@@ -68,5 +68,5 @@ Pebble.addEventListener('appmessage', event => {
   }
   if (data.SPEAK === 0) speak.stop();
   const message = chat.lookup(data.SPEAK);
-  if (message) speak.start(api, message.text);
+  if (message) speak.start(api, message.text, data.READING);
 });

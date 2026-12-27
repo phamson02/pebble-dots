@@ -8,7 +8,7 @@ const AHEAD_MS = 1500;
 const UNSETTLED = RATE / 10;
 const EXPIRY_MS = 20000;
 
-/** @type {object | null} */
+/** @type {{id: number} | null} */
 let current = null;
 
 function decode(parts, size) {
@@ -48,17 +48,17 @@ function encoder() {
 
 // The watch plays until it hears the last piece, or that the reading has ended early.
 function end(failed) {
-  if (current) watch.endReading(failed);
+  if (current) watch.endReading(current.id, failed);
   current = null;
 }
 
 function stop() { end(false); }
 
 // Plays the recording while it is still downloading.
-function start(api, text) {
+function start(api, text, id) {
   stop();
   if (!text) return;
-  const reading = current = {};
+  const reading = current = {id};
   const pack = encoder();
   const parts = [];
   let size = 0;
@@ -103,7 +103,7 @@ function start(api, text) {
     sent += chunk.length;
     playedUntil = Math.max(playedUntil, Date.now()) + chunk.length * 1000 / RATE;
     const last = whole && sent === samples.length;
-    watch.sound(pack(chunk), index++, last).then(ok => {
+    watch.sound(id, pack(chunk), index++, last).then(ok => {
       if (!ok) fail();
       else if (!last) next();
       else if (reading === current) current = null;

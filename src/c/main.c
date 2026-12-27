@@ -36,18 +36,18 @@ static void prv_set_connected(bool connected) {
 static void prv_read_aloud(int32_t number) {
   if (!number) {
     sound_cancel();
-    return;
+  } else if (sound_read(number)) {
+    vibes_short_pulse();
   }
-  sound_stop();
-  if (phone_speak(number)) vibes_short_pulse();
 }
 
-static void prv_sound(const uint8_t* data, uint16_t length, bool first, bool last) {
-  if (!voice_open() && !recorder_busy()) sound_receive(data, length, first, last);
+static void prv_sound(int32_t reading, const uint8_t* data, uint16_t length, bool first,
+                      bool last) {
+  if (!voice_open() && !recorder_busy()) sound_receive(reading, data, length, first, last);
 }
 
 static void prv_listen(void) {
-  if (sound_playing()) sound_cancel();
+  sound_cancel();
   question_listen();
   voice_start();
   chat_collapse();

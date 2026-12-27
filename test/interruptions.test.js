@@ -8,8 +8,8 @@ scenarios('interrupting a reading keeps the recording intact', async (t, pick) =
   const phone = boot(signedIn());
   await watch.link(phone);
   await watch.press('back');
-  phone.speak(1);
-  await tick();
+  await watch.act('Read aloud');
+  await watch.settle();
   const reading = phone.calls.at(-1);
   reading.receive(5500);
   await tick();
@@ -24,6 +24,7 @@ scenarios('interrupting a reading keeps the recording intact', async (t, pick) =
   const played = await watch.hold('select');
   assert.deepEqual(played, arrival === 'playing' ? [[String(sound.SOUND.length * 4)]] : []);
   if (arrival === 'playing') await watch.settle();
+  else assert.deepEqual(await watch.failSend(), {SPEAK: 0, READING: 1});
 
   const duration = pick([200, 300, 480, 900]);
   await watch.talk(duration);

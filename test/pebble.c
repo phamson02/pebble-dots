@@ -2,7 +2,7 @@
 // does on a watch. Its event loop is here, and obeys watch.js: it reads one command from each line
 // of the input, prints what the watch did, and ends with a line that has only a dot.
 //
-// It leaves out menus, animations and the shape of a round screen. Text is measured
+// It leaves out the look of menus, animations and the shape of a round screen. Text is measured
 // only roughly, so don't test exact positions.
 #include <malloc.h>
 #include <pebble.h>
@@ -19,9 +19,6 @@
 
 NOTHING(action_menu_get_root_level)
 NOTHING(action_menu_hierarchy_destroy)
-NOTHING(action_menu_item_get_action_data)
-NOTHING(action_menu_level_add_action)
-NOTHING(action_menu_level_create)
 NOTHING(action_menu_open)
 NOTHING(action_menu_set_result_window)
 NOTHING(animation_schedule)
@@ -590,6 +587,37 @@ static void prv_tap(int16_t y) {
   s_touch(&event, s_touched);
 }
 
+// The actions of the last menu that opened.
+struct ActionMenuItem {
+  char label[16];
+  ActionMenuPerformActionCb perform;
+  void* data;
+};
+static ActionMenuItem s_actions[8];
+static int s_action_count;
+
+ActionMenuLevel* action_menu_level_create(uint16_t max_items) {
+  s_action_count = 0;
+  return NULL;
+}
+
+ActionMenuItem* action_menu_level_add_action(ActionMenuLevel* level, const char* label,
+                                             ActionMenuPerformActionCb perform, void* data) {
+  ActionMenuItem* item = &s_actions[s_action_count++];
+  *item = (ActionMenuItem){.perform = perform, .data = data};
+  snprintf(item->label, sizeof(item->label), "%s", label);
+  return item;
+}
+
+void* action_menu_item_get_action_data(const ActionMenuItem* item) { return item->data; }
+
+static void prv_choose(const char* label) {
+  for (int i = 0; i < s_action_count; i++) {
+    const ActionMenuItem* item = &s_actions[i];
+    if (!strncmp(item->label, label, strlen(item->label))) item->perform(NULL, item, NULL);
+  }
+}
+
 static void prv_obey(const char* line) {
   char name[8];
   int start;
@@ -599,6 +627,7 @@ static void prv_obey(const char* line) {
   if (!strcmp(name, "press")) prv_press(number, false);
   if (!strcmp(name, "hold")) prv_press(number, true);
   if (!strcmp(name, "tap")) prv_tap(number);
+  if (!strcmp(name, "choose")) prv_choose(rest);
   if (!strcmp(name, "talk")) prv_talk(number);
   if (!strcmp(name, "wait")) prv_wait(number);
   if (!strcmp(name, "memory")) s_free = number;

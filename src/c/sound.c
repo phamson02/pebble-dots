@@ -14,7 +14,9 @@
 static uint32_t s_received;
 static uint32_t s_decoded;
 static bool s_complete;
-static bool s_cancelled;
+// Each request has its own number, and the phone repeats it. So packets of an old one can't matter.
+static int32_t s_reading;
+static bool s_wanted;
 static int s_silent_ms;
 static int16_t s_block[BLOCK_SAMPLES];
 static uint32_t s_block_size;
@@ -52,6 +54,7 @@ static void prv_play(void* context) {
   }
   if (!s_block_size) s_silent_ms += PLAY_MS;
   if (!s_block_size && s_complete) {
+    s_wanted = false;
     speaker_stream_close();
   } else if (s_silent_ms >= EXPIRY_MS) {
     // Only the watch knows when it went silent, so it says so.
@@ -62,9 +65,20 @@ static void prv_play(void* context) {
   }
 }
 
-void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) {
+bool sound_read(int32_t number) {
+  sound_stop();
+  s_wanted = phone_speak(number, ++s_reading);
+  return s_wanted;
+}
+
+void sound_receive(int32_t reading, const uint8_t* data, uint16_t length, bool first, bool last) {
+  if (reading != s_reading) return;
+  if (!s_wanted) {
+    // The phone missed that this reading was cancelled.
+    phone_speak(0, s_reading);
+    return;
+  }
   if (first) {
-    sound_stop();
     s_volume = sound_volume();
     const int volume = clamp(s_volume, 0, SPEAKER_MAX);
     if (!speaker_stream_open(SpeakerPcmFormat_16kHz_16bit, volume)) return;
@@ -72,11 +86,7 @@ void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) 
     s_block_size = s_block_written = 0;
     s_adpcm = adpcm_start();
   }
-  if (!sound_playing()) {
-    // The phone missed that this reading was cancelled.
-    if (s_cancelled) phone_speak(0);
-    return;
-  }
+  if (!sound_playing()) return;
   for (int i = 0; i < length; i++) g_audio[s_received++ % AUDIO_BUFFER_SIZE] = data[i];
   s_complete = last;
   s_silent_ms = 0;
@@ -85,21 +95,20 @@ void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) 
 
 void sound_stop(void) {
   cancel_timer(&s_timer);
-  s_cancelled = false;
+  s_wanted = false;
   speaker_stop();
 }
 
 void sound_cancel(void) {
+  if (!s_wanted) return;
   sound_stop();
-  s_cancelled = true;
-  phone_speak(0);
+  phone_speak(0, s_reading);
 }
 
-void sound_ended(bool failed) {
-  // A failure no longer matters after the watch has cancelled the reading.
-  const bool cancelled = s_cancelled;
+void sound_ended(int32_t reading, bool failed) {
+  if (reading != s_reading || !s_wanted) return;
   sound_stop();
-  if (failed && !cancelled) vibes_double_pulse();
+  if (failed) vibes_double_pulse();
 }
 
 bool sound_playing(void) { return speaker_get_status() != SpeakerStatusIdle; }

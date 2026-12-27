@@ -27,7 +27,7 @@
       "QUESTION", "OLDER", "MORE", "STATUS", "ERROR",
       "KIND", "TEXT", "INDEX", "LAST", "TURN", "NUMBER", "SPEAK", "SOUND", "TRANSFER", "DOT_NAME",
       "DICTATE", "READY", "EMOJI", "CLEAR", "AFTER", "REMOVE", "TIME", "COLOR", "REFRESH", "IOS", "EDIT",
-      "REACTION", "READ"
+      "REACTION", "READ", "READING"
     ],
     "resources": {
       "media": [
