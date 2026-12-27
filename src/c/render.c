@@ -198,10 +198,8 @@ void render_layout(ChatLayout* layout, Message* messages, int count, const ChatV
   int latest = 0;
   time_t previous = 0;
 
-  for (int i = 1; i < count; i++) {
-    if (messages[i].mine && !messages[i - 1].mine) {
-      latest = i;
-    }
+  for (int i = 0; i < count; i++) {
+    if (messages[i].mine) latest = i;
   }
   layout->latest_y = 0;
   layout->full_height = 0;

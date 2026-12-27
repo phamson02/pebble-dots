@@ -17,7 +17,7 @@ async function conversation(t, {platform = 'emery', text = 'Test question'} = {}
   const watch = await open(t, platform);
   const questions = [];
   const phone = boot(signedIn(), ({path, body}) => {
-    if (path === '/transcribe') return {text};
+    if (path === '/transcribe') return {text: questions.length ? 'Next ' + text : text};
     if (path === room + '/messages' && body) {
       const id = questions.length ? 'q2' : 'q';
       // Server time is deliberately unrelated to the phone and watch clocks.
@@ -350,6 +350,24 @@ for (const platform of ['flint', 'emery', 'gabbro']) {
     const later = await watch.screen();
     assert.ok(later.find(row => row.text === 'Done').y > later.find(row => row.text === '👍').y);
   });
+}
+
+for (const platform of ['flint', 'emery', 'gabbro']) {
+  for (const emoji of ['👍', '']) {
+    test(`a new question shows after ${emoji ? 'a reaction' : 'no answer'} on ${platform}`, async t => {
+      const {watch, phone, react} = await conversation(t, {platform, text: 'words '.repeat(20).trim()});
+      if (emoji) await react(emoji);
+      await watch.hold('select');
+      await ask(watch);
+      assert.equal(phone.calls.filter(c => c.path === room + '/messages' && c.body).length, 2);
+      const rows = await watch.screen();
+      const question = rows.find(row => row.text.startsWith('Next'));
+      const height = {flint: 168, emery: 228, gabbro: 260}[platform];
+      const sent = rows.find(row => row.text === 'Sent');
+      // A question that fills the screen shows from its start.
+      assert.ok(question && (sent ? sent.y + 18 <= height : question.y < 30), 'The question is off screen');
+    });
+  }
 }
 
 test('typing that stops after a reaction does not stop the nudges for a paused iOS app', async t => {
