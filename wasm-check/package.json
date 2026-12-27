@@ -1,0 +1,23 @@
+{
+  "name": "wasm-check",
+  "version": "1.0.0",
+  "private": true,
+  "author": "Dots",
+  "keywords": ["pebble-app"],
+  "scripts": {
+    "build": "python generate.py && pebble build",
+    "test": "npm run build && python test/check.py"
+  },
+  "pebble": {
+    "displayName": "Wasm Check",
+    "uuid": "84a3e7c4-e4c4-4aec-8e54-58e0666f6aac",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": ["aplite","basalt","chalk","diorite","emery","flint","gabbro"],
+    "watchapp": {"watchface": false},
+    "capabilities": [],
+    "usesPermissions": [],
+    "messageKeys": ["RUN","RESULT","INIT_MS","DECODE_MS"],
+    "resources": {"media": []}
+  }
+}

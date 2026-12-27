@@ -1,3 +1,5 @@
+> **Testing WebAssembly on an iPhone?** [Download Wasm Check for Pebble](https://raw.githubusercontent.com/phamson02/pebble-dots/wasm-check/wasm-check/wasm-check.pbw) and follow the [one-minute test](wasm-check/README.md). Wasm Check installs separately from Dots and needs no sign-in.
+
 # Dots for Pebble
 
 Talk to your ChatGPT Dot from a Pebble Time 2, Pebble Round 2 or Pebble 2 Duo and read the reply on your wrist. Dots runs on your watch and phone, with no extra server.

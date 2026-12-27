@@ -1,0 +1,139 @@
+#include <pebble.h>
+
+static Window* window;
+static AppTimer* timer;
+static uint16_t run_id;
+static int attempts;
+static int result;
+static char timings[2][24];
+
+enum { WAITING = 0, PASS = 1, ABSENT = 2, BAD_PCM = 10, TIMEOUT = 11, LINK_ERROR = 12 };
+
+static const char* details[] = {"Testing phone", "",
+                                "API missing",   "Mini compile",
+                                "Mini execute",  "Fixture load",
+                                "Opus compile",  "Opus instance",
+                                "Opus init",     "Opus decode",
+                                "PCM mismatch",  "No phone reply",
+                                "Link setup"};
+
+static void line(GContext* ctx, int y, int width, const char* text, const char* font) {
+  graphics_draw_text(ctx, text, fonts_get_system_font(font), GRect(0, y, width, 34),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+}
+
+static void draw(Layer* layer, GContext* ctx) {
+  const GRect bounds = layer_get_bounds(layer);
+  // The root layer owns the entire screen, including text from the previous state.
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+  const int w = bounds.size.w;
+  const int mid = bounds.size.h / 2;
+  const bool pending = result == WAITING;
+  const bool link = result >= TIMEOUT;
+  const char* title = pending            ? "WAIT"
+                      : link             ? "RETRY"
+                      : result == PASS   ? "PASS"
+                      : result == ABSENT ? "NO WASM"
+                                         : "FAILED";
+  graphics_context_set_text_color(ctx, GColorBlack);
+  line(ctx, mid - 74, w, "Wasm Check", FONT_KEY_GOTHIC_18_BOLD);
+  graphics_context_set_fill_color(ctx,
+                                  PBL_IF_COLOR_ELSE(result == PASS    ? GColorDarkGreen
+                                                    : pending || link ? GColorCobaltBlue
+                                                                      : GColorDarkCandyAppleRed,
+                                                    GColorBlack));
+  graphics_fill_rect(ctx, GRect(0, mid - 46, w, 39), 0, GCornerNone);
+  graphics_context_set_text_color(ctx, GColorWhite);
+  line(ctx, mid - 46, w, title, FONT_KEY_GOTHIC_28_BOLD);
+  graphics_context_set_text_color(ctx, GColorBlack);
+  line(ctx, mid - 4, w, result == PASS ? timings[0] : details[result], FONT_KEY_GOTHIC_18_BOLD);
+  char code[24];
+  snprintf(code, sizeof(code), "Code %02d", result);
+  line(ctx, mid + 16, w,
+       result == PASS ? timings[1]
+       : pending      ? "Please wait"
+                      : code,
+       FONT_KEY_GOTHIC_18);
+  if (!pending) line(ctx, mid + 44, w, "Select to retry", FONT_KEY_GOTHIC_14_BOLD);
+}
+
+static void finish(int status) {
+  if (timer) app_timer_cancel(timer);
+  timer = NULL;
+  result = status;
+  layer_mark_dirty(window_get_root_layer(window));
+}
+
+static int value(DictionaryIterator* it, uint32_t key) {
+  Tuple* tuple = dict_find(it, key);
+  if (!tuple || (tuple->type != TUPLE_UINT && tuple->type != TUPLE_INT)) return -1;
+  switch (tuple->length) {
+    case 1:
+      return tuple->value->uint8;
+    case 2:
+      return tuple->value->uint16;
+    case 4:
+      return tuple->value->int32;
+    default:
+      return -1;
+  }
+}
+
+static void receive(DictionaryIterator* it, void* context) {
+  if (result != WAITING || value(it, MESSAGE_KEY_RUN) != run_id) return;
+  int status = value(it, MESSAGE_KEY_RESULT);
+  if (status < PASS || status > BAD_PCM) return;
+  if (status == PASS) {
+    int init = value(it, MESSAGE_KEY_INIT_MS);
+    int decode = value(it, MESSAGE_KEY_DECODE_MS);
+    if (init < 0 || decode < 0) return;
+    snprintf(timings[0], sizeof(timings[0]), "Init %d ms", init);
+    snprintf(timings[1], sizeof(timings[1]), "Opus %d ms", decode);
+  }
+  finish(status);
+}
+
+static void poll(void* context) {
+  timer = NULL;
+  if (attempts++ >= 12) {
+    finish(TIMEOUT);
+    return;
+  }
+  DictionaryIterator* it;
+  if (app_message_outbox_begin(&it) == APP_MSG_OK) {
+    dict_write_uint16(it, MESSAGE_KEY_RUN, run_id);
+    app_message_outbox_send();
+  }
+  timer = app_timer_register(1000, poll, NULL);
+}
+
+static void start(ClickRecognizerRef recognizer, void* context) {
+  if (timer) return;
+  if (result == LINK_ERROR && app_message_open(124, 32) != APP_MSG_OK) {
+    finish(LINK_ERROR);
+    return;
+  }
+  run_id = (run_id % 32767) + 1;
+  attempts = 0;
+  finish(WAITING);
+  poll(NULL);
+}
+
+static void clicks(void* context) { window_single_click_subscribe(BUTTON_ID_SELECT, start); }
+
+int main(void) {
+  window = window_create();
+  window_set_background_color(window, GColorWhite);
+  window_set_click_config_provider(window, clicks);
+  layer_set_update_proc(window_get_root_layer(window), draw);
+  window_stack_push(window, true);
+  app_message_register_inbox_received(receive);
+  run_id = (uint16_t)time(NULL);
+  result = LINK_ERROR;
+  start(NULL, NULL);
+  app_event_loop();
+  if (timer) app_timer_cancel(timer);
+  app_message_deregister_callbacks();
+  window_destroy(window);
+}

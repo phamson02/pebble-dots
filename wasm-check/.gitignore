@@ -1,0 +1,3 @@
+/build/
+/src/pkjs/assets.js
+!/wasm-check.pbw
