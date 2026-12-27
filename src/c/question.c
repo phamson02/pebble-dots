@@ -223,23 +223,26 @@ void question_error(int32_t turn, const char* error) {
   if (turn == s_turn && (s_text[0] || question_waiting())) prv_fail(error);
 }
 
-void question_reaction(int32_t turn, int32_t number, const char* emoji) {
+void question_reaction(int32_t turn, int32_t number, const char* emoji, bool live) {
   // A reaction can be the entire answer, including after the watch timed out.
   const bool answer =
       emoji[0] && turn > 0 && turn == s_turn && number == -turn &&
       (s_phase == Waiting || s_phase == Sending || (s_phase == Failed && s_text[0]));
-  if (!chat_store_reaction(number, emoji, answer)) return;
+  const ChatChange change = chat_store_reaction(number, emoji);
+  if (change == ChatIgnored || change == ChatNoRoom) return;
   profile_turn(emoji[0] ? "reaction" : "unreact", turn);
-  if (!answer) {
+  if (answer) {
+    prv_idle();
+    // Text can still follow, and a paused iOS app needs the nudges to fetch it.
+    if (s_phone_is_ios && s_refreshes_left) {
+      s_refresh_timer = app_timer_register(REFRESH_MS, prv_refresh, NULL);
+    }
+  }
+  if (answer || (live && change == ChatAdded)) {
+    chat_show_reaction(answer);
+  } else {
     chat_refresh();
-    return;
   }
-  prv_idle();
-  // Text can still follow, and a paused iOS app needs the nudges to fetch it.
-  if (s_phone_is_ios && s_refreshes_left) {
-    s_refresh_timer = app_timer_register(REFRESH_MS, prv_refresh, NULL);
-  }
-  chat_show_reaction();
 }
 
 bool question_latest(int32_t turn, bool mine, const char* text, int32_t number, time_t sent,

@@ -311,6 +311,47 @@ for (const platform of ['flint', 'emery', 'gabbro']) {
   }
 }
 
+test('a reaction after a text reply buzzes too, but a change to it does not', async t => {
+  const {watch, phone, socket, react} = await conversation(t);
+  phone.replies.push(item(5, 'Done'));
+  socket.event('message-add');
+  await watch.settle();
+  const {buzzes} = watch;
+  await react('👍');
+  assert.equal(watch.buzzes, buzzes + 1);
+  await react('🎉');
+  await react('');
+  assert.equal(watch.buzzes, buzzes + 1);
+  assert.ok((await screen(watch)).includes('Done'));
+});
+
+test('a reaction from the history does not buzz', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  phone.history.unshift({...item(3, 'Earlier', true), reactions: {dot: '👍'}});
+  await watch.link(phone);
+  assert.ok((await screen(watch)).includes('👍'));
+  assert.equal(watch.buzzes, 0);
+});
+
+for (const platform of ['flint', 'emery', 'gabbro']) {
+  test('a reaction shows on the left below the question, like a reply, on ' + platform, async t => {
+    const {watch, phone, socket, react} = await conversation(t, {platform});
+    await react('👍');
+    const rows = await watch.screen();
+    const question = rows.find(row => row.text === 'Test question');
+    const reaction = rows.find(row => row.text === '👍');
+    assert.ok(reaction.y > question.y);
+    assert.equal(reaction.align, 'left');
+    assert.ok(reaction.x < question.x);
+    phone.replies.push(item(5, 'Done'));
+    socket.event('message-add');
+    await watch.settle();
+    const later = await watch.screen();
+    assert.ok(later.find(row => row.text === 'Done').y > later.find(row => row.text === '👍').y);
+  });
+}
+
 test('typing that stops after a reaction does not stop the nudges for a paused iOS app', async t => {
   const {watch, phone, socket, react} = await conversation(t);
   await react('👍');

@@ -132,8 +132,9 @@ int chat_choice(void) {
 static bool prv_drafting(void) { return voice_open() && s_chat.count; }
 
 static EyesMood prv_mood(void) {
+  const Message* last = s_chat.count ? &s_chat.messages[s_chat.count - 1] : NULL;
   const bool answered = s_chat.loaded && !s_needs_setup && question_display() == StateIdle &&
-                        s_chat.count && !s_chat.messages[s_chat.count - 1].mine;
+                        last && (!last->mine || last->reaction);
   const bool writing = voice_open() || (s_chat.picked == DRAFT && chat_can_talk());
   return !answered ? EyesHidden : writing ? EyesAside : EyesCalm;
 }
@@ -579,24 +580,20 @@ void chat_load_older(void) {
   }
 }
 
-bool chat_store_reaction(int32_t number, const char* emoji, bool answer) {
+ChatChange chat_store_reaction(int32_t number, const char* emoji) {
   const int i = prv_find(number);
-  if (i < 0 || !s_chat.messages[i].mine || strlen(emoji) >= REACTION_SIZE) return false;
+  if (i < 0 || !s_chat.messages[i].mine || strlen(emoji) >= REACTION_SIZE) return ChatIgnored;
   Message* message = &s_chat.messages[i];
+  const bool first = !message->reaction;
   if (!emoji[0]) {
-    if (!message->reaction) return false;
     free(message->reaction);
     message->reaction = NULL;
-  } else {
-    if (!message->reaction) {
-      message->reaction = malloc(REACTION_SIZE);
-      if (!message->reaction) return false;
-    } else if (!strcmp(message->reaction, emoji)) {
-      return answer;
-    }
-    strcpy(message->reaction, emoji);
+    return first ? ChatIgnored : ChatUpdated;
   }
-  return true;
+  if (first) message->reaction = malloc(REACTION_SIZE);
+  if (!message->reaction) return ChatNoRoom;
+  strcpy(message->reaction, emoji);
+  return first ? ChatAdded : ChatUpdated;
 }
 
 ChatChange chat_store_latest(bool mine, const char* text, int32_t number, time_t sent, bool edit) {
@@ -629,11 +626,11 @@ void chat_show_latest(bool mine, bool first, bool answer) {
   }
 }
 
-void chat_show_reaction(void) {
+void chat_show_reaction(bool answer) {
   chat_layout();
   if (voice_open()) return;
   // Text that follows shows by itself only from the end of the chat.
-  nav_go(NavEnd);
+  if (answer) nav_go(NavEnd);
   if (!quiet_time_is_active()) vibes_short_pulse();
   light_enable_interaction();
 }

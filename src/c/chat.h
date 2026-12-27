@@ -31,10 +31,10 @@ void chat_disappear(Window* window);
 // Store before resolving the question. Show it after the question state is up to date.
 typedef enum { ChatAdded, ChatUpdated, ChatIgnored, ChatNoRoom } ChatChange;
 ChatChange chat_store_latest(bool mine, const char* text, int32_t number, time_t sent, bool edit);
-bool chat_store_reaction(int32_t number, const char* emoji, bool answer);
+ChatChange chat_store_reaction(int32_t number, const char* emoji);
 void chat_show_latest(bool mine, bool first, bool answer);
-// For a reaction that is the answer.
-void chat_show_reaction(void);
+// For a new reaction. It can be the whole answer.
+void chat_show_reaction(bool answer);
 void chat_clear(void);
 void chat_remove(int32_t number);
 void chat_show_history(bool mine, const char* text, int32_t number, time_t time, int32_t after);

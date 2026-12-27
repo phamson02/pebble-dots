@@ -22,7 +22,7 @@
 #define BUBBLE_RADIUS 8
 #define BUBBLE_INSET 13
 #define TICK_WIDTH 10
-#define REACTION_HEIGHT 22
+#define REACTION_HEIGHT 24
 #define TYPING_WIDTH 54
 #define EMPTY_COLOR GColorLightGray
 #define EMPTY_BUBBLE_HEIGHT 28
@@ -215,7 +215,7 @@ void render_layout(ChatLayout* layout, Message* messages, int count, const ChatV
     if (message->time) previous = message->time;
     message->box.origin.y = message->mine ? y : y - TEXT_LIFT;
     if (message->mine) {
-      message->box.size.h = message->full_height + (message->reaction ? REACTION_HEIGHT : 0);
+      message->box.size.h = message->full_height + (message->reaction ? GAP + REACTION_HEIGHT : 0);
     } else {
       const bool may_cut = i < latest || view->collapsed;
 #ifdef PBL_ROUND
@@ -280,6 +280,10 @@ static void prv_draw_text(GContext* ctx, const char* text, GFont font, GRect box
   graphics_draw_text(ctx, text, font, box, GTextOverflowModeWordWrap, alignment, NULL);
 }
 
+static int16_t prv_reaction_y(const Message* message) {
+  return message->box.origin.y + message->full_height + GAP;
+}
+
 static void prv_draw_question(GContext* ctx, Page page, const Message* message) {
   const GRect box = message->box;
   const GRect bubble = prv_right(page, box.origin.y, GSize(box.size.w, message->full_height));
@@ -289,12 +293,13 @@ static void prv_draw_question(GContext* ctx, Page page, const Message* message) 
                 GRect(bubble.origin.x + BUBBLE_PADDING, bubble.origin.y,
                       bubble.size.w - 2 * BUBBLE_PADDING, bubble.size.h),
                 theme_ink(), GTextAlignmentLeft);
+  // A reaction looks like a reply.
   if (message->reaction) {
-    const int16_t y = bubble.origin.y + bubble.size.h;
-    const GRect row = flow_row(page, y, REACTION_HEIGHT, BUBBLE_INSET);
-    const int16_t right = MIN(row.origin.x + row.size.w, bubble.origin.x + bubble.size.w);
-    prv_draw_text(ctx, message->reaction, fonts_get_system_font(FONT_KEY_GOTHIC_18),
-                  GRect(0, y, right, REACTION_HEIGHT), GColorBlack, GTextAlignmentRight);
+    const int16_t y = prv_reaction_y(message);
+    const GRect row = flow_row(page, y, REACTION_HEIGHT, TEXT_INSET);
+    prv_draw_text(ctx, message->reaction, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                  GRect(row.origin.x, y - TEXT_LIFT, row.size.w, REACTION_HEIGHT + TEXT_LIFT),
+                  GColorBlack, GTextAlignmentLeft);
   }
 }
 
@@ -557,7 +562,12 @@ void render_chat(GContext* ctx, const ChatLayout* layout, const Message* message
   for (int i = 0; i < count; i++) {
     placed = messages[i];
     Page page;
-    if (placed.mine || !prv_place(&placed, &page, i == selected, view, remains)) continue;
+    if (placed.mine && !placed.reaction) continue;
+    if (!prv_place(&placed, &page, i == selected, view, remains)) continue;
+    if (placed.mine) {
+      flow_bar(ctx, end, prv_reaction_y(&placed), REACTION_HEIGHT, BAR_COLOR);
+      continue;
+    }
     flow_bar(ctx, end, placed.box.origin.y + TEXT_LIFT, placed.box.size.h,
              i == selected ? GColorBlack : BAR_COLOR);
   }
