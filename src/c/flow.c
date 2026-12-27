@@ -111,7 +111,7 @@ static const char* prv_take_line(char* line, const char* text, GFont font, int16
 // The watch can only break lines for where they rest, so this does it for where they are now. Lines
 // off the screen stay as they are on their own page.
 static void prv_draw_sliding(GContext* ctx, Page page, const char* text, GFont font, int16_t y,
-                             int16_t height) {
+                             int16_t height, GTextAlignment alignment) {
   static char line[LINE_SIZE + 1];
   const int16_t line_height = prv_text_size("A\nA", font).h - prv_text_size("A", font).h;
   const int16_t last = PAGE_BOTTOM - line_height - (line_height + 4) / 5;
@@ -135,17 +135,17 @@ static void prv_draw_sliding(GContext* ctx, Page page, const char* text, GFont f
     if (!ends) text = prv_take_line(line, text, font, row.size.w);
     if (visible) {
       graphics_draw_text(ctx, ends ? text : line, font, row, GTextOverflowModeTrailingEllipsis,
-                         GTextAlignmentLeft, NULL);
+                         alignment, NULL);
     }
     if (ends) return;
   }
 }
 
 // Without a context, it only measures, and returns the height. A height of 0 shows all of the text.
-int16_t flow_text(GContext* ctx, Page page, const char* text, GFont font, int16_t y,
-                  int16_t height) {
+int16_t flow_text(GContext* ctx, Page page, const char* text, GFont font, int16_t y, int16_t height,
+                  GTextAlignment alignment) {
   if (ctx && page.top != page.rest) {
-    prv_draw_sliding(ctx, page, text, font, y, height);
+    prv_draw_sliding(ctx, page, text, font, y, height, alignment);
     return height;
   }
   const GRect box = GRect(0, y, PBL_DISPLAY_WIDTH, height ? height : TEXT_HEIGHT_MAX);
@@ -156,10 +156,10 @@ int16_t flow_text(GContext* ctx, Page page, const char* text, GFont font, int16_
   graphics_text_attributes_enable_paging(shape, GPoint(0, y - (ctx ? page.rest : page.home)),
                                          GRect(0, PAGE_TOP, PBL_DISPLAY_WIDTH, PAGE_HEIGHT));
   if (ctx) {
-    graphics_draw_text(ctx, text, font, box, overflow, GTextAlignmentLeft, shape);
+    graphics_draw_text(ctx, text, font, box, overflow, alignment, shape);
   } else {
     height = graphics_text_layout_get_content_size_with_attributes(text, font, box, overflow,
-                                                                   GTextAlignmentLeft, shape)
+                                                                   alignment, shape)
                  .h;
   }
   graphics_text_attributes_destroy(shape);
@@ -215,15 +215,15 @@ int16_t flow_place(Page page, int16_t y, int16_t height) { return y; }
 
 bool flow_shown(Page page, int16_t y, int16_t height) { return true; }
 
-int16_t flow_text(GContext* ctx, Page page, const char* text, GFont font, int16_t y,
-                  int16_t height) {
+int16_t flow_text(GContext* ctx, Page page, const char* text, GFont font, int16_t y, int16_t height,
+                  GTextAlignment alignment) {
   const GRect box = flow_row(page, y, height ? height : TEXT_HEIGHT_MAX, TEXT_INSET);
   const GTextOverflowMode overflow =
       height ? GTextOverflowModeTrailingEllipsis : GTextOverflowModeWordWrap;
   if (!ctx) {
-    return graphics_text_layout_get_content_size(text, font, box, overflow, GTextAlignmentLeft).h;
+    return graphics_text_layout_get_content_size(text, font, box, overflow, alignment).h;
   }
-  graphics_draw_text(ctx, text, font, box, overflow, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, text, font, box, overflow, alignment, NULL);
   return height;
 }
 

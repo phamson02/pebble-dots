@@ -18,8 +18,8 @@
 #define ANSWER_LIMIT_MS (6 * 60 * 1000)
 #define HISTORY_LIMIT_MS (60 * 1000)
 #define SAME_REPLY_S 15
-// Menus and the full-text reader need memory too.
-#define HEAP_RESERVE 4096
+// Menus need memory too, and so does a copy of the longest message, to draw it or show it in full.
+#define HEAP_RESERVE (TEXT_SIZE + 1024)
 
 static Chat s_chat;
 static ChatHandlers s_handlers;
@@ -65,20 +65,9 @@ static bool prv_receipt_shown(void) {
 
 static GRect prv_port(void) { return voice_port(scroll_view(&s_chat.scroll)); }
 
-static bool prv_create_message(Message* message, bool mine, const char* text, int32_t number,
-                               time_t time) {
-  const size_t size = strlen(text) + 1;
-  char* copy = heap_bytes_free() > size + HEAP_RESERVE ? malloc(size) : NULL;
-  if (!copy) return false;
-  *message = render_measure(mine, text, number);
-  message->text = strcpy(copy, text);
-  message->time = time;
-  return true;
-}
-
 static bool prv_fits(const Message* message) {
-  return s_chat.count < MAX_MESSAGES &&
-         s_chat.layout.full_height + message->full_height + GAP <= HEIGHT_LIMIT;
+  return !s_chat.count || (s_chat.count < MAX_MESSAGES &&
+                           s_chat.layout.full_height + message->full_height + GAP <= HEIGHT_LIMIT);
 }
 
 // Select acts on the Dot's messages and the draft.
@@ -130,8 +119,14 @@ static int prv_choice_count(int i) {
 
 GRect chat_choice_box(int i, int choice) {
   const Message* message = &s_chat.messages[i];
-  return card_choice_box(page_at(message->home), message->text, render_font(true),
-                         message->box.origin.y, choice);
+  return card_choice_box(page_still(message->home, scroll_rest(&s_chat.scroll)), message->text,
+                         render_font(true), message->box.origin.y, choice);
+}
+
+// A round screen leaves out a suggested reply that it would cut off.
+static bool prv_choice_visible(int i, int choice) {
+  const GRect box = chat_choice_box(i, choice);
+  return box.size.h && prv_box_visible(box);
 }
 
 // The suggested reply picked in the selected message. One scrolled off screen can't be sent.
@@ -140,7 +135,7 @@ int chat_choice(void) {
       s_chat.choice >= prv_choice_count(s_chat.picked)) {
     return NONE;
   }
-  return prv_box_visible(chat_choice_box(s_chat.picked, s_chat.choice)) ? s_chat.choice : NONE;
+  return prv_choice_visible(s_chat.picked, s_chat.choice) ? s_chat.choice : NONE;
 }
 
 static bool prv_drafting(void) { return voice_open() && s_chat.count; }
@@ -281,17 +276,17 @@ static int prv_find(int32_t number) {
   return -1;
 }
 
-static bool prv_replace_message(int i, const char* text) {
-  Message* old = &s_chat.messages[i];
-  Message message;
-  if (!prv_create_message(&message, old->mine, text, old->number, old->time)) return false;
+// Call this after changing the text of a message.
+static void prv_text_changed(int i) {
+  Message* message = &s_chat.messages[i];
+  const Message old = *message;
+  *message = render_measure(old.mine, old.text, old.number);
+  message->text = old.text;
+  message->time = old.time;
   // The next layout sizes replies, but not questions.
-  message.box.origin = old->box.origin;
-  if (!old->mine) message.box.size = old->box.size;
-  free(old->text);
-  *old = message;
+  message->box.origin = old.box.origin;
+  if (!old.mine) message->box.size = old.box.size;
   if (i == s_chat.picked) s_chat.choice = NONE;
-  return true;
 }
 
 static const char* prv_message_text(int32_t number) {
@@ -304,7 +299,7 @@ static void prv_send_choice(int i, int choice) {
   char* text = card_choice_text(s_chat.messages[i].text, choice);
   if (!text) return;
   card_remove_choices(s_chat.messages[i].text);
-  prv_replace_message(i, s_chat.messages[i].text);
+  prv_text_changed(i);
   s_handlers.reply(text, number);
   free(text);
 }
@@ -341,11 +336,13 @@ static void prv_tapped(GPoint point) {
     return;
   }
   for (int i = 0; i < s_chat.count; i++) {
-    if (!chat_selectable(i) || !prv_contains(s_chat.messages[i].box, y)) continue;
+    if (!chat_selectable(i) || !chat_visible(i)) continue;
+    if (!prv_contains(s_chat.messages[i].box, y)) continue;
     s_chat.picked = i;
     s_chat.choice = NONE;
     for (int choice = prv_choice_count(i) - 1; choice >= 0; choice--) {
-      if (prv_contains(chat_choice_box(i, choice), y)) {
+      const GRect box = chat_choice_box(i, choice);
+      if (prv_box_visible(box) && prv_contains(box, y)) {
         prv_send_choice(i, choice);
         return;
       }
@@ -469,22 +466,58 @@ void chat_remove(int32_t number) {
   chat_layout();
 }
 
-static void prv_remove_oldest(void) {
+// The watch keeps the newest messages, without gaps. So a message makes room for itself by removing
+// older ones, and the message at index 0 can't.
+static bool prv_remove_older(int* index) {
+  if (!*index) return false;
+  s_chat.layout.full_height -= s_chat.messages[0].full_height + GAP;
   prv_remove(0);
+  --*index;
   s_more = false;
   s_history_full = true;
-  chat_layout();
+  return true;
 }
 
-static bool prv_add_message(bool mine, const char* text, int32_t number, time_t time) {
-  Message message;
-  while (!prv_create_message(&message, mine, text, number, time)) {
-    if (!s_chat.count) return false;
-    prv_remove_oldest();
+static char* prv_copy_text(const char* text, int* index) {
+  const size_t size = strlen(text) + 1;
+  char* copy;
+  while (!(copy = heap_bytes_free() > size + HEAP_RESERVE ? malloc(size) : NULL)) {
+    if (!prv_remove_older(index)) return NULL;
   }
-  while (s_chat.count && !prv_fits(&message)) prv_remove_oldest();
-  prv_insert(s_chat.count, message);
-  if (s_chat.picked == DRAFT) s_chat.picked = NONE;
+  return strcpy(copy, text);
+}
+
+static bool prv_add_message(int index, bool mine, const char* text, int32_t number, time_t time) {
+  char* copy = prv_copy_text(text, &index);
+  if (!copy) return false;
+  // Measuring a card needs memory, so it comes after making room.
+  Message message = render_measure(mine, copy, number);
+  message.text = copy;
+  message.time = time;
+  while (!prv_fits(&message)) {
+    if (prv_remove_older(&index)) continue;
+    free(copy);
+    return false;
+  }
+  prv_insert(index, message);
+  return true;
+}
+
+// The old text makes room for the new one, but stays if that isn't enough.
+static bool prv_replace_message(int i, const char* text) {
+  const size_t old_size = strlen(s_chat.messages[i].text);
+  while (heap_bytes_free() + old_size <= strlen(text) + HEAP_RESERVE) {
+    if (!prv_remove_older(&i)) return false;
+  }
+  free(s_chat.messages[i].text);
+  s_chat.messages[i].text = NULL;
+  char* copy = prv_copy_text(text, &i);
+  if (!copy) {
+    prv_remove(i);
+    return false;
+  }
+  s_chat.messages[i].text = copy;
+  prv_text_changed(i);
   return true;
 }
 
@@ -501,26 +534,22 @@ void chat_clear(void) {
 void chat_show_history(bool mine, const char* text, int32_t number, time_t time, int32_t after) {
   const int old = prv_find(number);
   if (old >= 0) {
-    if (prv_replace_message(old, text)) chat_layout();
+    prv_replace_message(old, text);
+    chat_layout();
     return;
   }
-  if (s_history_full) return;
   const int index = prv_find(after) + 1;
+  if (!index && s_history_full) return;
   const bool follow = s_chat.loaded && index == s_chat.count && chat_at_end();
-  Message message;
-  const bool created = prv_create_message(&message, mine, text, number, time);
-  if (!created || !prv_fits(&message)) {
-    if (created) free(message.text);
-    s_history_full = true;
-    return;
-  }
-  prv_insert(index, message);
+  const bool added = prv_add_message(index, mine, text, number, time);
+  if (!added) s_history_full = true;
   chat_layout();
-  if (follow) nav_go(NavNewest);
+  if (added && follow) nav_go(NavNewest);
 }
 
 bool chat_add_question(const char* text, int32_t turn) {
-  return prv_add_message(true, text, -turn, time(NULL));
+  if (s_chat.picked == DRAFT) s_chat.picked = NONE;
+  return prv_add_message(s_chat.count, true, text, -turn, time(NULL));
 }
 
 static void prv_history_timeout(void* context) {
@@ -567,10 +596,12 @@ bool chat_show_latest(bool mine, const char* text, int32_t number, time_t sent, 
   const bool more = !mine && !answer && time(NULL) - s_last_reply < SAME_REPLY_S;
   const bool scroll = first && (answer || chat_at_end() || (!more && nav_at_latest()));
 
-  if (!(first ? prv_add_message(mine, text, number, sent) : prv_replace_message(old, text))) {
+  if (!(first ? prv_add_message(s_chat.count, mine, text, number, sent)
+              : prv_replace_message(old, text))) {
     chat_fail("Message too large");
     return false;
   }
+  if (first && s_chat.picked == DRAFT) s_chat.picked = NONE;
   if (!mine) s_last_reply = time(NULL);
   if (first && !mine) s_collapsed = voice_open();
   if (!mine && current && (first || s_state == StateFollowup)) {
@@ -599,7 +630,7 @@ int chat_next_choice(int step) {
   const int current = chat_choice();
   if (current >= 0) return current + step < count ? current + step : NONE;
   for (int i = 0; step > 0 && i < count; i++) {
-    if (prv_box_visible(chat_choice_box(selected, i))) return i;
+    if (prv_choice_visible(selected, i)) return i;
   }
   return NONE;
 }

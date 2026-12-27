@@ -2,7 +2,7 @@
 // does on a watch. Its event loop is here, and obeys watch.js: it reads one command from each line
 // of the input, prints what the watch did, and ends with a line that has only a dot.
 //
-// It leaves out touch, sound, menus, animations and the shape of a round screen. Text is measured
+// It leaves out sound, menus, animations and the shape of a round screen. Text is measured
 // only roughly, so don't test exact positions.
 #include <malloc.h>
 #include <pebble.h>
@@ -83,8 +83,6 @@ NOTHING(speaker_stream_close)
 NOTHING(speaker_stream_open)
 NOTHING(speaker_stream_write)
 NOTHING(time_start_of_today)
-NOTHING(touch_service_subscribe)
-NOTHING(touch_service_unsubscribe)
 NOTHING(unobstructed_area_service_subscribe)
 NOTHING(unobstructed_area_service_unsubscribe)
 NOTHING(vibes_short_pulse)
@@ -286,9 +284,8 @@ GFont fonts_get_system_font(const char* key) { return (GFont)key; }
 
 PreferredContentSize preferred_content_size(void) { return PreferredContentSizeMedium; }
 
-GSize graphics_text_layout_get_content_size(const char* text, GFont const font, const GRect box,
-                                            const GTextOverflowMode overflow,
-                                            const GTextAlignment alignment) {
+// Lines that don't fit in the box are left out, except the first. The rest starts at the result.
+static const char* prv_fit(const char* text, GFont const font, const GRect box, GSize* size) {
   const int height = atoi(strstr((const char*)font, "GOTHIC_") + strlen("GOTHIC_"));
   int width = 0;
   int widest = 0;
@@ -297,6 +294,7 @@ GSize graphics_text_layout_get_content_size(const char* text, GFont const font, 
     const int length = 1 + strcspn(text + 1, " \n");
     const int word = length * height / 2;
     if (*text == '\n' || (width && width + word > box.size.w)) {
+      if ((lines + 1) * height > box.size.h) break;
       lines++;
       width = 0;
     }
@@ -304,8 +302,17 @@ GSize graphics_text_layout_get_content_size(const char* text, GFont const font, 
     if (width > widest) widest = width;
     text += length;
   }
-  return GSize(widest < box.size.w ? widest : box.size.w,
-               lines * height < box.size.h ? lines * height : box.size.h);
+  *size = GSize(widest < box.size.w ? widest : box.size.w,
+                lines * height < box.size.h ? lines * height : box.size.h);
+  return text;
+}
+
+GSize graphics_text_layout_get_content_size(const char* text, GFont const font, const GRect box,
+                                            const GTextOverflowMode overflow,
+                                            const GTextAlignment alignment) {
+  GSize size;
+  prv_fit(text, font, box, &size);
+  return size;
 }
 
 GSize graphics_text_layout_get_content_size_with_attributes(const char* text, GFont const font,
@@ -444,11 +451,11 @@ void graphics_draw_text(GContext* ctx, const char* text, GFont const font, const
                         const GTextOverflowMode overflow, const GTextAlignment alignment,
                         GTextAttributes* attributes) {
   const int16_t y = ctx->origin.y + box.origin.y;
-  const int16_t height =
-      graphics_text_layout_get_content_size(text, font, box, overflow, alignment).h;
-  if (y >= ctx->bottom || y + height <= ctx->top) return;
+  GSize size;
+  const char* rest = prv_fit(text, font, box, &size);
+  if (y >= ctx->bottom || y + size.h <= ctx->top) return;
   dprintf(1, "text %d %d %d ", alignment, ctx->origin.x + box.origin.x, y);
-  prv_print_hex(text, strlen(text));
+  prv_print_hex(text, rest - text);
 }
 
 static void prv_draw(Layer* layer, GContext ctx) {
@@ -537,6 +544,25 @@ static void prv_press(ButtonId button, bool hold) {
   handler((ClickRecognizerRef)(intptr_t)button, NULL);
 }
 
+// A finger, which only taps.
+
+static TouchServiceHandler s_touch;
+static void* s_touched;
+
+void touch_service_subscribe(TouchServiceHandler handler, void* context) {
+  s_touch = handler;
+  s_touched = context;
+}
+
+void touch_service_unsubscribe(void) { s_touch = NULL; }
+
+static void prv_tap(int16_t y) {
+  TouchEvent event = {.type = TouchEvent_Touchdown, .x = PBL_DISPLAY_WIDTH / 2, .y = y};
+  s_touch(&event, s_touched);
+  event.type = TouchEvent_Liftoff;
+  s_touch(&event, s_touched);
+}
+
 static void prv_obey(const char* line) {
   char name[8];
   int start;
@@ -545,6 +571,7 @@ static void prv_obey(const char* line) {
   const int number = atoi(rest);
   if (!strcmp(name, "press")) prv_press(number, false);
   if (!strcmp(name, "hold")) prv_press(number, true);
+  if (!strcmp(name, "tap")) prv_tap(number);
   if (!strcmp(name, "talk")) prv_talk(number);
   if (!strcmp(name, "wait")) prv_wait(number);
   if (!strcmp(name, "memory")) s_free = number;

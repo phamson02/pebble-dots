@@ -67,7 +67,9 @@ A round screen rests only on stops. Layout decides them all: the pages of each r
 - The phone's code can restart while Dots stays open, for example when Bluetooth reconnects. `READY` starts a new session: a question from the last one is forgotten, because the phone no longer knows its request ID. Only `main.c` knows the current turn. `phone.c` passes on the turn of each packet.
 - A room switch retires the previous history loader, follower and delivery queue. Clear the old screen before loading the new room. Never reuse an old choice’s message number.
 - A transfer keeps its chunks together because the watch has one reassembly buffer. Advance history only after the watch accepts the page.
+- The watch shows the newest messages without gaps. A message, new or edited, makes room only by removing older ones. Make room before measuring, because measuring a card needs memory too.
 - After changing anything in the chat, call `chat_layout`. It keeps the message being read in place, so callers never correct the position themselves.
+- Place, draw and hit-test a row, a suggested reply or an error with the height it really has where the screen rests, never with a fixed one. On a round screen, only a row taller than a whole page is cut off.
 - Only `voice_port` in [voice.c](src/c/voice.c) says which part of the screen the hint and the Listening bar leave free. Layout, paging, visibility and taps all use it.
 - Measure a position from the edge or the center of the screen that it belongs to, never as a row of one watch. Keep checks for a shape in the files that differ by shape, such as flow.c, scroll.c and the two navigation files. Only [watch.h](src/c/watch.h) checks for one watch.
 - Keep the AppMessage key order in [package.json](package.json) stable. Match status values in [chat_types.h](src/c/chat_types.h) and message kinds in [phone.c](src/c/phone.c) with [watch/bridge.js](src/pkjs/watch/bridge.js).
@@ -86,7 +88,7 @@ A round screen rests only on stops. Layout decides them all: the pages of each r
 5. On a black and white watch, draw text on `theme_color` in `theme_ink`, and never on gray, which is a pattern of dots there.
 6. Try recording on a real watch, and reading aloud if it has a speaker. Add the watch to the first line of [README.md](README.md).
 
-A screen about as large as the current ones should need nothing else. A much smaller one also needs a look at the layout distances at the top of [render.c](src/c/render.c): on a small circle, a short question may not fit above its reply, and is then left out. Fix how a row is measured instead of adding a check for one watch. A new shape needs its own version of [flow.c](src/c/flow.c), [scroll.c](src/c/scroll.c) and the navigation.
+A screen about as large as the current ones should need nothing else. A much smaller one also needs a look at the layout distances at the top of [render.c](src/c/render.c). Fix how a row is measured instead of adding a check for one watch. A new shape needs its own version of [flow.c](src/c/flow.c), [scroll.c](src/c/scroll.c) and the navigation.
 
 ## Adding an eye mood
 

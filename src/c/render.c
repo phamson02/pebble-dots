@@ -17,7 +17,7 @@
 #define LABEL_AFTER_S SECONDS_PER_HOUR
 #define TIME_GAP 6
 #define BUBBLE_PADDING 8
-#define BUBBLE_TEXT_WIDTH MIN(144, PBL_DISPLAY_WIDTH - 2 * (MARGIN + BUBBLE_PADDING))
+#define BUBBLE_WIDTH 160
 #define BUBBLE_RADIUS 8
 #define BUBBLE_INSET 13
 #define TICK_WIDTH 10
@@ -62,7 +62,10 @@ static GSize prv_measure(const char* text, GFont font, int16_t width) {
 }
 
 static GSize prv_bubble_size(const char* text) {
-  const GSize size = prv_measure(text, render_font(false), BUBBLE_TEXT_WIDTH);
+  // A new question fits above its reply, where a circle is narrow.
+  const int16_t row = flow_row(page_at(0), NEW_QUESTION_Y, 0, BUBBLE_INSET).size.w;
+  const GSize size =
+      prv_measure(text, render_font(false), MIN(BUBBLE_WIDTH, row) - 2 * BUBBLE_PADDING);
   return GSize(size.w + 2 * BUBBLE_PADDING, size.h + BUBBLE_PADDING);
 }
 
@@ -79,8 +82,9 @@ static GRect prv_right(Page page, int16_t y, GSize size) {
 }
 
 static int16_t prv_reply_height(Page page, const char* text, int16_t y) {
-  return card_found(text) ? card_draw(NULL, page, text, render_font(true), y, -1, NULL)
-                          : flow_text(NULL, page, text, render_font(true), y, 0);
+  return card_found(text)
+             ? card_draw(NULL, page, text, render_font(true), y, -1, NULL)
+             : flow_text(NULL, page, text, render_font(true), y, 0, GTextAlignmentLeft);
 }
 
 Message render_measure(bool mine, const char* text, int32_t number) {
@@ -153,7 +157,9 @@ static int16_t prv_end_home(const ChatLayout* layout, const Message* last, const
   const int16_t y = draft ? layout->draft_box.origin.y : layout->end_y;
   if (last && !last->mine) {
     const int16_t page = last->home + last->last;
-    if (y - page <= (view->dots ? DOTS_Y_MAX : END_Y_MAX)) return page;
+    // An error stays on the page of the reply only if all of its lines fit there.
+    const bool fits = view->state != StateFailed || layout->bottom_y - GAP - page <= PAGE_BOTTOM;
+    if (fits && y - page <= (view->dots ? DOTS_Y_MAX : END_Y_MAX)) return page;
   }
   // A question stays where its draft was, unless that leaves no room for the typing dots.
   if (view->receipt && !draft) {
@@ -222,6 +228,8 @@ void render_layout(ChatLayout* layout, Message* messages, int count, const ChatV
   if (view->receipt) {
     y += RECEIPT_HEIGHT;
   }
+  // The very top of a round screen is too narrow for an error.
+  if (!count) y = flow_place(page_at(0), y, 0);
   layout->end_y = y;
 
   const bool replied = count && !messages[count - 1].mine;
@@ -230,8 +238,9 @@ void render_layout(ChatLayout* layout, Message* messages, int count, const ChatV
   if (view->dots) {
     y += TYPING_HEIGHT + GAP;
   } else if (view->state == StateFailed) {
-    const int16_t width = flow_row(page, y, 0, TEXT_INSET).size.w;
-    y += prv_measure(view->error, render_font(false), width).h + GAP;
+    y += flow_text(NULL, page, view->error, render_font(false), y - TEXT_LIFT, 0,
+                   GTextAlignmentRight) +
+         GAP;
   }
   layout->new_shown = view->new_message;
   if (view->eyes) {
@@ -521,10 +530,15 @@ void render_chat(GContext* ctx, const ChatLayout* layout, const Message* message
     } else {
       graphics_context_set_text_color(ctx, GColorBlack);
       flow_text(ctx, page, message->text, render_font(true), box.origin.y,
-                PBL_IF_ROUND_ELSE(true, message->cut) ? box.size.h : 0);
+                PBL_IF_ROUND_ELSE(true, message->cut) ? box.size.h : 0, GTextAlignmentLeft);
     }
   }
   const Page end = prv_end_page(layout, view);
+  if (view->state == StateFailed && flow_shown(end, layout->end_y, TYPING_HEIGHT)) {
+    graphics_context_set_text_color(ctx, ERROR_COLOR);
+    flow_text(ctx, end, view->error, render_font(false), layout->end_y - TEXT_LIFT, 0,
+              GTextAlignmentRight);
+  }
   flow_mask(ctx, top);
   for (int i = 0; i < count; i++) {
     placed = messages[i];
@@ -546,12 +560,6 @@ void render_chat(GContext* ctx, const ChatLayout* layout, const Message* message
   }
   if (view->dots) {
     prv_draw_typing(ctx, end, view, layout->end_y);
-  } else if (view->state == StateFailed &&
-             flow_shown(end, layout->end_y, layout->bottom_y - GAP - layout->end_y)) {
-    const GRect row = flow_row(end, layout->end_y, 0, TEXT_INSET);
-    prv_draw_text(ctx, view->error, render_font(false),
-                  GRect(row.origin.x, layout->end_y - TEXT_LIFT, row.size.w, size.h), ERROR_COLOR,
-                  GTextAlignmentRight);
   }
 }
 

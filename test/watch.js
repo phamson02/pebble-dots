@@ -98,6 +98,7 @@ async function open(t, platform = 'emery') {
   const watch = {
     press: button => send('press', Button[button]),
     hold: button => send('hold', Button[button]),
+    tap: y => send('tap', y),
     // Both take milliseconds, and pass at once.
     talk: ms => send('talk', ms),
     wait: ms => send('wait', ms),

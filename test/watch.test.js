@@ -226,3 +226,122 @@ test('the dots of a follow-up stop when the phone is gone', async t => {
   await watch.wait(6 * 60000);
   assert.equal(await time(), true);
 });
+
+test('an edited answer replaces the old one when memory runs out', async t => {
+  const watch = await open(t, 'flint');
+  const phone = boot(signedIn(), undefined, false, 'flint');
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  await answer(watch, phone, item(4, 'Room '.repeat(30).trim()));
+  await watch.setFreeMemory(4200);
+  phone.replies[0] = item(4, 'More '.repeat(30).trim());
+  await phone.poll();
+  await watch.settle();
+  assert.equal((await chat(watch)).at(-1), 'Dot: ' + 'More '.repeat(30).trim());
+});
+
+test('the newest answer shows when Dots opens, even if the saved messages fill the memory', async t => {
+  const text = id => id + ' text'.repeat(20);
+  const storage = signedIn();
+  storage.set('dots.room', JSON.stringify({id: 'r', member: 'dot', name: 'Juniper'}));
+  storage.set('dots.recent', JSON.stringify({room: 'r', turns: [4, 3, 2, 1].map(id =>
+    ({id: String(id), mine: id % 2 === 1, text: text(id), time: id, options: []}))}));
+  const watch = await open(t, 'flint');
+  await watch.press('back');
+  await watch.setFreeMemory(4600);
+  const phone = boot(storage, undefined, false, 'flint');
+  phone.history.splice(0, 2, ...[6, 5, 4, 3, 2, 1].map(id => item(id, text(id), id % 2 === 1)));
+  await watch.link(phone);
+  for (let i = 0; i < 10; i++) await watch.press('down');
+  assert.match((await chat(watch)).at(-1), /^Dot: 6 /);
+});
+
+test('an error shows on a round screen before there are any messages', async t => {
+  const watch = await open(t, 'gabbro');
+  await watch.talk(10000);
+  assert.match((await watch.screen()).at(-1).text, /^Check your phone connection/);
+});
+
+test('a question that is as wide as a round screen shows above its answer', async t => {
+  const watch = await open(t, 'gabbro');
+  const phone = boot(signedIn(), ({path}) => path === '/transcribe' && {text: 'Is it dry today'}, false, 'gabbro');
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  await answer(watch, phone, item(4, 'Test answer'));
+  assert.deepEqual(await chat(watch), ['You: Is it dry today', 'Dot: Test answer']);
+});
+
+test('the full text on a round screen does not end with an empty page', async t => {
+  const watch = await open(t, 'gabbro');
+  const phone = boot(signedIn(), undefined, false, 'gabbro');
+  // These lines fill the last page exactly.
+  phone.history.splice(0, 2, item(3, Array(64).fill('Line').join('\n')));
+  await watch.link(phone);
+  await watch.press('back');
+  await watch.press('select');
+  for (let i = 0; i < 6; i++) await watch.press('down');
+  const [{y}] = await watch.screen();
+  assert.ok(y + 64 * 18 > 14);
+});
+
+const picker = (id, text, options) =>
+  Object.assign(item(id, text), {message_metadata: {option_picker: {options}}});
+
+test('the text below a small row starts under its emoji', async t => {
+  const watch = await open(t, 'flint', 0);
+  const phone = boot(signedIn(), undefined, false, 'flint');
+  const items = [{title: 'Milk', emoji: '⏰'}];
+  phone.history.unshift(Object.assign(item(3, ''), {content: {text: '', attachments: [{type: 'post', messages: [{
+    content: {parts: []},
+    metadata: {model_dil_v2: {fallbackMarkdown: '- Milk\n\nWhich one first?',
+      appData: {opGenui: {componentResults: {x: {state: {items}}}}}}}
+  }]}]}}));
+  await watch.link(phone);
+  await watch.press('back');
+  const screen = await watch.screen();
+  const top = text => screen.find(row => row.text.trim() === text).y;
+  assert.ok(top('Which one first?') >= top('⏰') + 28);
+});
+
+test('a long suggested reply shows all its words', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  const option = 'Remind me about this again tomorrow morning at nine';
+  phone.history.unshift(picker(3, 'Shall I?', [option]));
+  await watch.link(phone);
+  await watch.press('back');
+  assert.equal((await chat(watch)).at(-1), 'Dot: ' + option);
+});
+
+test('a tap does not send a suggested reply that is cut off', async t => {
+  // A round screen leaves it out at row 34. The other screen shows only its top.
+  for (const [platform, words, ups, y] of [['gabbro', 1, 0, 34], ['emery', 45, 2, 226]]) {
+    const watch = await open(t, platform);
+    const phone = boot(signedIn(), undefined, false, platform);
+    phone.history.splice(0, 2, item(4, 'Word'), picker(3, 'Word '.repeat(words).trim(), ['Yes']));
+    await watch.link(phone);
+    await watch.press('back');
+    for (let i = 0; i < ups; i++) await watch.press('up');
+    await watch.tap(y);
+    await watch.settle();
+    assert.equal(posts(phone).length, 0, platform);
+  }
+});
+
+test('a tap cannot send a reply hidden by the narrower part of a round screen', async t => {
+  const watch = await open(t, 'gabbro');
+  const phone = boot(signedIn(), undefined, false, 'gabbro');
+  const option = 'Please remind me soon';
+  const card = picker(2, 'Body\nBody\nBody\nBody', [option]);
+  phone.history.splice(0, 2, item(3, 'new'), card, item(1, 'old\nold\nold'));
+  await watch.link(phone);
+  await watch.press('back');
+  await watch.press('up');
+  await watch.press('up');
+  assert.ok(!(await watch.screen()).some(({text}) => text === option));
+  await watch.tap(155);
+  await watch.settle();
+  assert.equal(posts(phone).length, 0);
+});
