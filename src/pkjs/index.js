@@ -1,4 +1,4 @@
-const {SETUP} = require('./chatgpt/session');
+const {SETUP, description} = require('./chatgpt/session');
 const conversation = require('./conversation');
 const settings = require('./settings');
 const watch = require('./watch/bridge');
@@ -30,8 +30,7 @@ function transcribe(turn) {
     chat.ask(turn, text);
   }).catch(error => {
     if (api !== client || recordingTurn !== turn) return;
-    watch.error(turn, settings.describe(error));
-    if (error === SETUP) settings.disconnect();
+    watch.error(turn, description(error));
   });
 }
 
@@ -40,7 +39,7 @@ Pebble.addEventListener('appmessage', event => {
   const data = event.payload;
   if (!chat) {
     if (data.OLDER) watch.history(watch.History.SETUP);
-    if (data.QUESTION || data.DICTATE) watch.error(data.TURN, settings.describe(SETUP));
+    if (data.QUESTION || data.DICTATE) watch.error(data.TURN, SETUP);
     return;
   }
   if (data.SOUND) {

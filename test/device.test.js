@@ -338,3 +338,19 @@ test('only Disconnect cancels the sign-in at OpenAI, and it never waits for the 
   assert.equal(rejected.storage.size, 0);
   assert.equal(revoked(rejected).length, 0);
 });
+
+test('a profile refusal after renewal does not discard the approval', async () => {
+  let attempts = 0;
+  const c = boot(new Map(), req => {
+    if (req.path === '/tbo/primary' && ++attempts <= 2) req.status = 401;
+  });
+  await start(c);
+  await c.poll(5000);
+  assert.equal((await status(c)).verifying, true);
+  assert.equal(c.storage.size, 0);
+  await c.poll(1000);
+  assert.ok((await status(c)).connected);
+  assert.equal(stored(c).refresh, 'rotated-refresh');
+  assert.deepEqual(c.calls.filter(r => r.path === exchange).map(r => r.body.grant_type),
+    ['authorization_code', 'refresh_token']);
+});

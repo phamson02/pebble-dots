@@ -123,12 +123,9 @@ static void prv_set_connected(bool connected) {
   if (connected != persist_read_bool(CONNECTED_KEY)) {
     persist_write_bool(CONNECTED_KEY, connected);
   }
-  if (!connected) {
-    voice_close();
-    if (chat_waiting()) chat_fail("Open Dots settings in Pebble");
-    prv_forget_question();
-  }
+  if (!connected) voice_close();
   chat_set_needs_setup(!connected);
+  if (!connected) prv_forget_question();
 }
 
 static void prv_read_aloud(int32_t number) {

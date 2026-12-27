@@ -1,5 +1,5 @@
 const {OPENING_SIZE, requestId} = require('./chatgpt/client');
-const {SETUP} = require('./chatgpt/session');
+const {description} = require('./chatgpt/session');
 const settings = require('./settings');
 const follow = require('./follow');
 const createTimeline = require('./timeline');
@@ -22,16 +22,13 @@ module.exports = function conversation(api, stopSpeaking) {
   }
 
   function open() {
+    question = {number: 0, answer: null};
     timeline = createTimeline();
     delivery = createDelivery();
     history = createHistory(api, timeline, {
-      verify, expired, save, received, follow: followRoom,
+      verify, save, received, follow: followRoom,
       room: () => room,
-      start(latest) {
-        if (question) return;
-        question = {number: 0, answer: null};
-        follower.start(latest);
-      }
+      start: latest => follower.start(latest)
     });
     if (switching) clearRoom();
     else history.load();
@@ -63,7 +60,7 @@ module.exports = function conversation(api, stopSpeaking) {
       room = verified;
       settings.saveRoom(room);
       if (changed) {
-        if (question && question.number) watch.error(question.number, CHAT_CHANGED);
+        if (question.number) watch.error(question.number, CHAT_CHANGED);
         closeRoom();
         switching = true;
         settings.saveRecent({room: room.id, turns: []});
@@ -78,11 +75,12 @@ module.exports = function conversation(api, stopSpeaking) {
   function confirm(request, id) {
     if (!timeline.confirm(request, id)) return;
     save();
-    if (!question || question.id !== request) return;
+    followRoom(room);
+    // The answer to an earlier question can come before the current one is sent.
+    if (question.id !== request) return follower.start(id);
     question.after = id;
     question.sending = false;
     delivery.accept(question.number);
-    followRoom(room);
     follower.expect(id);
   }
 
@@ -91,7 +89,7 @@ module.exports = function conversation(api, stopSpeaking) {
     for (const id of deleted) {
       const number = timeline.remove(id);
       if (!number) continue;
-      if (question && question.answer && question.answer.number === number) question.answer = null;
+      if (question.answer && question.answer.number === number) question.answer = null;
       delivery.remove(number);
       save();
     }
@@ -110,26 +108,21 @@ module.exports = function conversation(api, stopSpeaking) {
           question.answer = transfer;
         }
       },
+      load: history.load,
       status: delivery.status,
       fail: error => showError(delivery.accepted, error)
     });
   }
 
-  function expired() {
-    if (question && !question.answer) watch.error(question.number, settings.describe(SETUP));
-    settings.disconnect();
-  }
-
   function showError(number, error) {
-    if (!question.answer) watch.error(number, settings.describe(error));
-    if (error === SETUP) settings.disconnect();
+    if (!question.answer) watch.error(number, description(error));
   }
 
   function ask(number, text, replyTo) {
     const message = timeline.lookup(replyTo);
     if (switching || (replyTo && !message)) return watch.error(number, CHAT_CHANGED);
     const picked = findOption(message, text);
-    if (!question || question.number !== number) {
+    if (question.number !== number) {
       // A picked option must match its text exactly. A retry must repeat the same message.
       const marked = !picked && settings.watchFriendly();
       question = {number, text, picked, marked, id: requestId(), after: '', answer: null, sending: false};
@@ -162,7 +155,7 @@ module.exports = function conversation(api, stopSpeaking) {
   return {
     ask,
     refresh(number) {
-      if (!question || question.number !== number || !question.after || question.answer) return;
+      if (question.number !== number || !question.after || question.answer) return;
       follower.refresh();
     },
     older() {

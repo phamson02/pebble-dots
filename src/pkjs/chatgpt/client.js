@@ -1,6 +1,6 @@
 const session = require('./session');
 const messages = require('./messages');
-const {OFFLINE, SEND_TIMEOUT} = session;
+const {isTemporary, SEND_TIMEOUT} = session;
 
 const {WATCH_MARK} = messages;
 
@@ -58,8 +58,8 @@ function roomPath(id) {
   return '/messaging/rooms/' + encodeURIComponent(id);
 }
 
-function client(tokens, onRenew) {
-  const connection = session.open(tokens, onRenew);
+function client(tokens, onRenew, onReject) {
+  const connection = session.open(tokens, onRenew, onReject);
   const {request} = connection;
   const sent = new Set();
   let verified = null;
@@ -101,7 +101,7 @@ function client(tokens, onRenew) {
         if (!matches(message)) throw UNCONFIRMED;
         return message.id;
       }).catch(error => {
-        if (connection.closed || (error !== SEND_TIMEOUT && error !== OFFLINE && error !== UNCONFIRMED)) {
+        if (connection.closed || (error !== SEND_TIMEOUT && error !== UNCONFIRMED && !isTemporary(error))) {
           throw error;
         }
         // ChatGPT may have saved the message before the connection dropped.

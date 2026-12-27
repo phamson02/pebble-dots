@@ -155,7 +155,7 @@ test('a failed receipt lookup never triggers a blind resend', async () => {
   await tick();
   await c.poll(8500);
   assert.equal(c.calls.filter(x => x.method === 'POST').length, 1);
-  assert.match(c.packets.at(-1).ERROR, /connection/);
+  assert.match(c.packets.at(-1).ERROR, /temporarily/);
 });
 
 test('a deletion that fails does not mark the pending question', async () => {
@@ -173,4 +173,29 @@ test('a deletion that fails does not mark the pending question', async () => {
   for (let i = 0; i < 20; i++) await tick();
   assert.ok(c.attempts.some(p => p.REMOVE));
   assert.equal(c.packets.some(p => p.ERROR), false);
+});
+
+test('a question ChatGPT saved is found again, whatever error came back', async () => {
+  for (const status of [0, 408, 500, 503]) {
+    const c = boot(signedIn(), req => {
+      if (req.method !== 'POST') return;
+      req.status = status;
+      c.history.unshift({...item(3, 'Question', true), request_id: req.body.request_id});
+    });
+    await tick();
+    c.ask(1);
+    await tick();
+    assert.equal(c.packets.some(p => p.ERROR), false);
+    assert.equal(c.packets.at(-1).STATUS, 4);
+  }
+});
+
+test('only a phone without a connection is told to check it', async () => {
+  for (const [status, message] of [[0, /connection/], [500, /temporarily/], [502, /temporarily/], [503, /temporarily/]]) {
+    const c = boot(signedIn(), req => { if (req.method === 'POST') req.status = status; });
+    await tick();
+    c.ask(1);
+    await tick();
+    assert.match(c.packets.at(-1).ERROR, message);
+  }
 });

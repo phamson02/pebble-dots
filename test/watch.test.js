@@ -203,7 +203,16 @@ test('when the sign-in ends, the wait ends and Select does not listen', async t 
   await watch.settle();
   assert.match((await watch.screen()).at(-1).text, /^Open Dots settings/);
   await watch.press('select');
-  assert.match((await watch.screen()).at(-1).text, /^Open Dots settings/);
+  assert.equal((await watch.screen()).at(-1).text, 'Open Dots settings in Pebble.');
+
+  const restarted = boot(phone.storage);
+  await watch.link(restarted);
+  await restarted.config({type: 'begin'});
+  await watch.settle();
+  await restarted.poll(5000);
+  await watch.settle();
+  assert.ok((await chat(watch)).length);
+  assert.ok(!(await watch.screen()).some(({text}) => text.startsWith('Open Dots settings')));
 });
 
 test('the dots of a follow-up stop when the phone is gone', async t => {

@@ -1,4 +1,4 @@
-const dot = require('./chatgpt/session');
+const {isTemporary} = require('./chatgpt/session');
 const {sameContent} = require('./chatgpt/messages');
 const subscribe = require('./chatgpt/live');
 
@@ -43,8 +43,8 @@ module.exports = function follow(api, room, handlers) {
     changed(reply) {
       if (reply) {
         clearTimeout(signalTimer);
-        if (!part) return clearTyping();
-        part.replyPending = true;
+        if (part) part.replyPending = true;
+        else clearTyping();
         if (heartbeat) heartbeat.followup = false;
       }
       read(true);
@@ -71,7 +71,7 @@ module.exports = function follow(api, room, handlers) {
     stream.stop();
   }
 
-  function start(after, waiting = false) {
+  function begin(after, waiting = false) {
     // The first heartbeat can arrive before the opening history or send completes.
     if (part) reset();
     failures = 0;
@@ -84,7 +84,7 @@ module.exports = function follow(api, room, handlers) {
   // Keep reading from the previous cursor so an overlapping reply is not skipped.
   function expect(after) {
     if (!part) {
-      start(after, true);
+      begin(after, true);
     } else {
       part.waiting = true;
       read();
@@ -108,7 +108,7 @@ module.exports = function follow(api, room, handlers) {
       clearTyping();
       reportStatus();
     }
-    start(latest);
+    begin(latest);
   }
 
   // A late answer can still arrive after this.
@@ -187,7 +187,9 @@ module.exports = function follow(api, room, handlers) {
   }
 
   function read(notified = false) {
-    if (stopped || !part) return;
+    if (stopped) return;
+    // Nothing to read from until the opening history loads, so try it again if it failed.
+    if (!part) return handlers.load();
     clearTimeout(pollTimer);
     if (part.reading) {
       part.queued = part.queued || notified;
@@ -205,11 +207,16 @@ module.exports = function follow(api, room, handlers) {
     }).catch(error => {
       if (current !== part) return;
       failures++;
-      const retry = error === dot.OFFLINE && failures < 3;
-      if (error === dot.SETUP || (current.waiting && !retry)) giveUp(error);
-      if (current === part) schedule();
+      const retry = isTemporary(error) && failures < 3;
+      if (current.waiting && !retry) giveUp(error);
+      schedule();
     });
   }
 
-  return {start, expect, stop, refresh() { read(); }};
+  return {
+    // The opening history can arrive after a question has already started this.
+    start(after) { if (!part) begin(after); },
+    expect, stop,
+    refresh() { read(); }
+  };
 };

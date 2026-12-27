@@ -34,7 +34,7 @@ Settings starts a Codex device login. The page shows the one-time code and opens
 
 An approval can be exchanged only once. The new client then checks the primary Dot, its profile and its room. It repeats a failed check until it passes or the user cancels, doubling the wait up to 30 seconds. Rejected credentials end the sign-in.
 
-Save credentials only after these checks. Write both tokens together, because renewing can replace both. Concurrent requests share one renewal. **Disconnect** deletes both tokens and asks OpenAI to revoke the refresh token, without waiting for an answer. Sign-ins pasted into 0.2.0 or earlier are deleted on opening, and need a new code.
+Save credentials only after these checks. Write both tokens together, because renewing can replace both. Concurrent requests share one renewal. Requests don't wait for an early renewal, because the current token works until it expires. Only a refused renewal ends a sign-in: [session.js](src/pkjs/chatgpt/session.js) tells settings.js, whichever request started it. The answer settings stay for the next sign-in. **Disconnect** deletes both tokens and asks OpenAI to revoke the refresh token, without waiting for an answer. Sign-ins pasted into 0.2.0 or earlier are deleted on opening, and need a new code.
 
 ## One timeline per room
 
@@ -61,6 +61,8 @@ A round screen rests only on stops. Layout decides them all: the pages of each r
 ## Rules worth preserving
 
 - A send keeps its request ID across retries. Check for a matching receipt after a timeout before posting again.
+- Live updates belong to the room. The opening history or the first sent question only says where to start reading. If the opening failed, a socket signal tries it again.
+- `isTemporary` in [http.js](src/pkjs/chatgpt/http.js) says which errors are worth another try. Never compare with an error's text for that.
 - A socket notification prompts a room read. Keep the read cursor alive when a second question is sent.
 - While waiting without a fresh typing signal, check for replies every two seconds for the first 30 seconds, then back off. Each typing signal starts a fresh five-second timer when the phone receives it. A reply clears the indicator immediately unless a follow-up has already started.
 - PebbleKit JS exposes no WebSocket ping. After a send, ten seconds without a Dot signal triggers one reconnect. A new heartbeat restarts the timer. A live reply cancels it. Quiet chats keep their socket.

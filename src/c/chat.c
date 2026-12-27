@@ -425,13 +425,21 @@ static void prv_show_picture(bool show) {
 }
 
 void chat_set_needs_setup(bool needs_setup) {
+  const bool reconnected = s_needs_setup && !needs_setup;
   s_needs_setup = needs_setup;
   prv_show_picture(needs_setup);
-  chat_layout();
+  if (needs_setup && (chat_waiting() || s_state == StateFailed)) {
+    chat_fail("Open Dots settings in Pebble");
+  } else if (reconnected && s_state == StateFailed) {
+    chat_set_state(StateIdle);
+  } else {
+    chat_layout();
+  }
 }
 
 void chat_fail(const char* error) {
-  snprintf(s_error, sizeof(s_error), "%s.\nPress Select to try again.", error);
+  snprintf(s_error, sizeof(s_error), "%s.%s", error,
+           s_needs_setup ? "" : "\nPress Select to try again.");
   chat_set_state(StateFailed);
   nav_go(NavBottom);
 }

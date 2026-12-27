@@ -1,4 +1,3 @@
-const {SETUP} = require('./chatgpt/session');
 const settings = require('./settings');
 const watch = require('./watch/bridge');
 const {History} = watch;
@@ -76,10 +75,8 @@ module.exports = function history(client, timeline, chat) {
       page = Object.assign(history, timeline.merge(history.turns, before));
       chat.save();
       return deliverPage();
-    }).catch(error => {
-      if (stopped) return;
-      if (error === SETUP) return chat.expired();
-      finish(History.FAILED);
+    }).catch(() => {
+      if (!stopped) finish(History.FAILED);
     });
   }
 

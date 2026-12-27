@@ -122,13 +122,15 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
     let wake = () => {};
     const read = () => queue.length ? Promise.resolve(queue.shift()) :
       new Promise(resolve => { wake = resolve; }).then(read);
-    calls.push({path: url.replace('https://chatgpt.com/backend-api', ''), method, headers, body: JSON.parse(body),
+    const request = {path: url.replace('https://chatgpt.com/backend-api', ''), method, headers, body: JSON.parse(body),
       receive(size, done) {
         queue.push({value: new Uint8Array(size)});
         if (done) queue.push({done});
         wake();
-      }});
-    return Promise.resolve({status: 200, body: {getReader: () => ({read})}});
+      }};
+    calls.push(request);
+    override(request);
+    return Promise.resolve({status: request.status || 200, body: {getReader: () => ({read})}});
   }
   vm.runInNewContext(js, {
     OfflineAudioContext: class {

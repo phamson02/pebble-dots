@@ -230,7 +230,7 @@ test('after a failed send, messages keep arriving and the question is not shown 
   await tick();
   c.ask(1);
   await tick();
-  assert.match(c.packets.at(-1).ERROR, /connection/);
+  assert.match(c.packets.at(-1).ERROR, /temporarily/);
   c.replies.push({...item(4, 'Question', true), request_id: sent}, item(5, 'It did arrive'));
   c.sockets[0].event('message-add');
   await tick();
@@ -519,4 +519,85 @@ test('a failed question stays failed when the answer to an earlier one arrives',
   c.ask(2);
   await tick();
   assert.deepEqual([c.packets.at(-1).TURN, c.packets.at(-1).STATUS], [2, 2]);
+});
+
+test('messages arrive after a question that failed before the opening history', async () => {
+  let opening;
+  const c = boot(signedIn(), req => {
+    if (req.path.endsWith('limit=8')) {
+      req.stalled = true;
+      opening = req;
+    }
+    if (req.method === 'POST') req.status = 429;
+  }, true);
+  await tick();
+  c.sockets[0].subscribe();
+  c.ask(1);
+  await tick();
+  opening.responseText = JSON.stringify({items: c.history});
+  opening.onload();
+  await tick();
+  c.replies.push(item(4, 'Reminder'));
+  c.sockets[0].event('message-add');
+  await tick();
+  assert.equal(c.packets.at(-1).TEXT, 'Reminder');
+});
+
+test('an answer that comes before the next question is sent is not lost while history loads', async () => {
+  const held = [];
+  const c = boot(signedIn(), req => {
+    if (!req.path.endsWith('limit=8') && req.method !== 'POST') return;
+    req.stalled = true;
+    held.push(req);
+  }, true);
+  const finish = (req, result) => {
+    req.responseText = JSON.stringify(result);
+    req.onload();
+    return tick();
+  };
+  await tick();
+  c.sockets[0].subscribe();
+  c.ask(1, 'One');
+  await tick();
+  c.ask(2, 'Two');
+  await tick();
+  const [opening, first, second] = held;
+  const one = {...item(3, 'One', true), request_id: first.body.request_id};
+  const two = {...item(5, 'Two', true), request_id: second.body.request_id};
+  await finish(first, one);
+  c.replies.push(one, item(4, 'First answer'), two);
+  await finish(second, two);
+  await finish(opening, {items: [two, item(4, 'First answer'), one, ...c.history]});
+  assert.equal(c.packets.filter(p => p.TEXT === 'First answer').length, 1);
+});
+
+test('a failed opening is tried again when live updates connect', async () => {
+  let offline = true;
+  const room = {id: 'r', member: 'dot', name: 'Juniper', color: 'coral'};
+  const c = boot(signedIn().set('dots.room', JSON.stringify(room)), req => { if (offline) req.status = 0; }, true);
+  await tick();
+  assert.equal(c.packets.at(-1).MORE, -1);
+  offline = false;
+  await c.poll(2000);
+  c.sockets[0].subscribe();
+  await tick();
+  assert.equal(c.packets.at(-1).MORE, 0);
+  c.replies.push(item(4, 'Reminder'));
+  c.sockets[0].event('message-add');
+  await tick();
+  assert.equal(c.packets.at(-1).TEXT, 'Reminder');
+});
+
+test('one failed check does not end the wait, whatever the outage looks like', async () => {
+  for (const status of [0, 408, 500, 502, 503]) {
+    let fail = false;
+    const c = await startLive(req => { if (fail) req.status = status; });
+    fail = true;
+    await c.poll();
+    fail = false;
+    c.replies.push(item(4, 'Answer'));
+    await c.poll();
+    assert.equal(c.packets.at(-1).TEXT, 'Answer');
+    assert.equal(c.packets.some(p => p.ERROR), false);
+  }
 });
