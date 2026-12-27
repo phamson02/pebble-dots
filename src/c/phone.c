@@ -15,6 +15,7 @@ static int s_next_index;
 static int32_t s_transfer;
 static int32_t s_last_older;
 static int32_t s_last_new;
+static int32_t s_last_sound;
 
 bool phone_ask(int32_t turn, const char* text, int32_t reply_to) {
   DictionaryIterator* iter;
@@ -43,11 +44,11 @@ bool phone_older(void) {
   return app_message_outbox_send() == APP_MSG_OK;
 }
 
-void phone_speak(int32_t number) {
+bool phone_speak(int32_t number) {
   DictionaryIterator* iter;
-  if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
+  if (app_message_outbox_begin(&iter) != APP_MSG_OK) return false;
   dict_write_int32(iter, MESSAGE_KEY_SPEAK, number);
-  app_message_outbox_send();
+  return app_message_outbox_send() == APP_MSG_OK;
 }
 
 bool phone_sound(const uint8_t* data, uint16_t length, int32_t index) {
@@ -73,7 +74,9 @@ static void prv_outbox_failed(DictionaryIterator* iter, AppMessageResult reason,
 static void prv_receive_sound(DictionaryIterator* iter, const Tuple* sound) {
   const Tuple* index = dict_find(iter, MESSAGE_KEY_INDEX);
   const Tuple* last = dict_find(iter, MESSAGE_KEY_LAST);
-  if (!index || !last) return;
+  const Tuple* transfer = dict_find(iter, MESSAGE_KEY_TRANSFER);
+  if (!index || !last || !transfer || transfer->value->int32 == s_last_sound) return;
+  s_last_sound = transfer->value->int32;
   s_handlers.sound(sound->value->data, sound->length, index->value->int32 == 0, last->value->int32);
 }
 
@@ -122,7 +125,7 @@ static void prv_receive_chunk(DictionaryIterator* iter, Kind kind, int32_t turn)
 static void prv_inbox_received(DictionaryIterator* iter, void* context) {
   // The phone's code can restart while Dots stays open. Its transfer numbers then start again.
   if (dict_find(iter, MESSAGE_KEY_READY)) {
-    s_last_older = s_last_new = 0;
+    s_last_older = s_last_new = s_last_sound = 0;
     const Tuple* ios = dict_find(iter, MESSAGE_KEY_IOS);
     s_handlers.ready(ios && ios->value->int32 == 1);
   }
@@ -152,6 +155,8 @@ static void prv_inbox_received(DictionaryIterator* iter, void* context) {
   if (more) s_handlers.history(more->value->int32);
   const Tuple* sound = dict_find(iter, MESSAGE_KEY_SOUND);
   if (sound) prv_receive_sound(iter, sound);
+  const Tuple* ended = dict_find(iter, MESSAGE_KEY_SPEAK);
+  if (ended) s_handlers.reading_ended(ended->value->int32);
 }
 
 void phone_open(PhoneHandlers handlers) {

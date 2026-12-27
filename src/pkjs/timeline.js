@@ -1,8 +1,4 @@
-const {format} = require('./watch/format');
-
-function sameMessage(a, b) {
-  return a.mine === b.mine && format(a) === format(b);
-}
+const {sameContent} = require('./chatgpt/messages');
 
 // Positive numbers identify remote messages across room switches. The watch
 // already displays its own questions under the negative turn number.
@@ -52,7 +48,7 @@ module.exports = function timeline() {
     if (!entry) {
       entry = {number: ++nextNumber, turn};
       entries.unshift(entry);
-    } else if (entry.removed || ((entry.live || entry.delivered) && sameMessage(entry.message, message))) {
+    } else if (entry.removed || ((entry.live || entry.delivered) && sameContent(entry.message, message))) {
       return;
     }
     entry.message = message;
@@ -76,7 +72,7 @@ module.exports = function timeline() {
         entries.splice(index, 0, entry);
       }
       entry.message = message;
-      if (!entry.delivered || !sameMessage(entry.sent, message)) pending.push(entry);
+      if (!entry.delivered || !sameContent(entry.sent, message)) pending.push(entry);
       before = entry;
       index++;
     }

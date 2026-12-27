@@ -20,6 +20,7 @@ static int32_t s_turn;
 static char s_question[QUESTION_SIZE];
 static int32_t s_reply_to;
 static char s_dot_name[GLANCE_SIZE];
+static bool s_named;
 static int s_tries_left;
 static int s_refreshes_left;
 static bool s_phone_is_ios;
@@ -130,12 +131,16 @@ static void prv_set_connected(bool connected) {
 
 static void prv_read_aloud(int32_t number) {
   sound_stop();
-  if (number) vibes_short_pulse();
-  phone_speak(number);
+  if (phone_speak(number) && number) vibes_short_pulse();
 }
 
 static void prv_sound(const uint8_t* data, uint16_t length, bool first, bool last) {
   if (!voice_open() && !recorder_busy()) sound_receive(data, length, first, last);
+}
+
+static void prv_reading_ended(bool failed) {
+  sound_stop();
+  if (failed) vibes_double_pulse();
 }
 
 static void prv_listen(void) {
@@ -166,6 +171,7 @@ static void prv_set_dot_name(const char* name) {
   }
   memcpy(s_dot_name, name, length);
   s_dot_name[length] = '\0';
+  s_named = true;
 }
 
 static void prv_set_color(int32_t color) {
@@ -280,6 +286,7 @@ static void prv_init(void) {
       .older = chat_show_history,
       .latest = prv_latest,
       .sound = prv_sound,
+      .reading_ended = prv_reading_ended,
       .send_failed = prv_send_failed,
       .history_failed = prv_history_failed,
       .packet_done = recorder_packet_done,
@@ -293,7 +300,7 @@ static void prv_init(void) {
 }
 
 static void prv_deinit(void) {
-  app_glance_reload(prv_update_glance, NULL);
+  if (s_named) app_glance_reload(prv_update_glance, NULL);
   cancel_timer(&s_retry_timer);
   cancel_timer(&s_refresh_timer);
   voice_close();

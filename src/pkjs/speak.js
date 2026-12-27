@@ -6,8 +6,10 @@ const LOW_CUT = 1 - Math.exp(-2 * Math.PI * 400 / RATE);
 const CHUNK_SAMPLES = 3800;
 const AHEAD_MS = 1500;
 const UNSETTLED = RATE / 10;
+const EXPIRY_MS = 20000;
 
-let current = 0;
+/** @type {object | null} */
+let current = null;
 
 function decode(parts, size) {
   const file = new Uint8Array(size);
@@ -44,13 +46,19 @@ function encoder() {
   };
 }
 
-function stop() { current++; }
+// The watch plays until it hears the last piece, or that the reading has ended early.
+function end(failed) {
+  if (current) watch.endReading(failed);
+  current = null;
+}
+
+function stop() { end(false); }
 
 // Plays the recording while it is still downloading.
 function start(api, text) {
   stop();
   if (!text) return;
-  const id = current;
+  const reading = current = {};
   const pack = encoder();
   const parts = [];
   let size = 0;
@@ -62,10 +70,10 @@ function start(api, text) {
   let whole = false;
   let sent = 0;
   let index = 0;
-  let playedUntil = 0;
+  let playedUntil = Date.now();
 
   function fail() {
-    if (id === current) stop();
+    if (reading === current) end(true);
   }
 
   function decodeMore() {
@@ -73,7 +81,7 @@ function start(api, text) {
     const last = complete;
     decoding = true;
     decodedSize = size;
-    decode(parts, size).then(result => {
+    Promise.resolve().then(() => decode(parts, size)).then(result => {
       samples = result;
       whole = last;
     }).catch(() => {
@@ -83,22 +91,27 @@ function start(api, text) {
 
   // The watch holds about two seconds of sound, so the phone sends it only just ahead of time.
   function next() {
-    if (id !== current) return;
+    if (reading !== current) return;
     const ready = samples.length - sent - (whole ? 0 : UNSETTLED);
     if (ready < 3 * RATE) decodeMore();
     const early = playedUntil - AHEAD_MS - Date.now();
     if (early > 0) return setTimeout(next, early);
-    if (!whole && ready < CHUNK_SAMPLES) return setTimeout(next, 50);
+    if (!whole && ready < CHUNK_SAMPLES) {
+      return decoding || Date.now() - playedUntil < EXPIRY_MS ? setTimeout(next, 50) : fail();
+    }
     const chunk = samples.slice(sent, sent + CHUNK_SAMPLES);
     sent += chunk.length;
     playedUntil = Math.max(playedUntil, Date.now()) + chunk.length * 1000 / RATE;
     const last = whole && sent === samples.length;
     watch.sound(pack(chunk), index++, last).then(ok => {
-      if (ok && !last) next();
+      if (!ok) fail();
+      else if (!last) next();
+      else if (reading === current) current = null;
     });
   }
 
   api.speak(text, part => {
+    if (reading !== current) return false;
     parts.push(part);
     size += part.length;
   }).then(() => { complete = true; }).catch(fail);

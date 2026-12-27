@@ -63,3 +63,87 @@ test('stopping it or asking a new question stops the reading', async () => {
     assert.deepEqual(sounds(c), []);
   }
 });
+
+const ended = c => c.packets.filter(p => 'SPEAK' in p).map(p => p.SPEAK);
+
+// Starts a reading of message 1 and sends its first piece.
+async function begin(c) {
+  await tick();
+  const recording = await read(c, 1);
+  recording.receive(5500);
+  await tick();
+  await c.poll(50);
+  await c.poll(50);
+  assert.deepEqual(sounds(c), [[0, 1900, 0]]);
+  return recording;
+}
+
+test('a reading that ends early is ended on the watch and stops downloading', async () => {
+  for (const end of [c => c.ask(1), c => c.speak(0), c => c.config({type: 'disconnect'})]) {
+    const c = boot(signedIn());
+    const recording = await begin(c);
+    end(c);
+    recording.receive(100);
+    await tick();
+    assert.deepEqual(ended(c), [0]);
+    assert.ok(recording.cancelled);
+  }
+});
+
+test('a reading that fails says so on the watch', async () => {
+  const broken = boot(signedIn());
+  (await begin(broken)).breakOff();
+  await tick();
+  assert.deepEqual(ended(broken), [1]);
+
+  const stalled = boot(signedIn());
+  stalled.setTime(Date.now());
+  await begin(stalled);
+  stalled.setTime(Date.now() + 25000);
+  await stalled.poll(50);
+  assert.deepEqual(ended(stalled), [1]);
+  assert.ok(![...stalled.timers.values()].includes(50));
+});
+
+test('a slow delivery does not end a reading that has been downloaded', async () => {
+  const c = boot(signedIn());
+  c.setTime(Date.now());
+  await tick();
+  const recording = await read(c, 1);
+  let tries = 0;
+  c.dropWhen(p => p.SOUND && tries++ < 1);
+  recording.receive(5500);
+  await tick();
+  await c.poll(50);
+  await c.poll(50);
+  recording.receive(100, true);
+  await tick();
+  c.setTime(Date.now() + 25000);
+  await c.poll(300);
+  await c.poll(50);
+  assert.deepEqual(ended(c), []);
+  assert.deepEqual(sounds(c), [[0, 1900, 0], [1, 900, 1]]);
+});
+
+test('a reading that was sent in full needs no other end', async () => {
+  const c = boot(signedIn());
+  const recording = await begin(c);
+  recording.receive(100, true);
+  await tick();
+  await c.poll(50);
+  await c.poll(50);
+  c.ask(1);
+  await tick();
+  assert.deepEqual(ended(c), []);
+});
+
+test('a decoder that throws immediately still ends the reading', async () => {
+  const c = boot(signedIn());
+  await tick();
+  const recording = await read(c, 1);
+  recording.receive(0, true);
+  await tick();
+  await c.poll(50);
+  assert.deepEqual(ended(c), [1]);
+  assert.deepEqual(sounds(c), []);
+});

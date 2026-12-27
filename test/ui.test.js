@@ -155,3 +155,64 @@ test('a change to just a card icon redraws the same message', async () => {
   assert.deepEqual(changes.map(p => p.TEXT), [drawn, drawn.replace('☁', '⏰')]);
   assert.equal(changes[1].NUMBER, changes[0].NUMBER);
 });
+
+async function shown(message, platform) {
+  const c = boot(signedIn(), undefined, false, platform);
+  c.history.unshift(message);
+  await tick();
+  const {NUMBER} = c.packets.find(p => p.TEXT);
+  return c.packets.filter(p => p.NUMBER === NUMBER).map(p => p.TEXT).join('');
+}
+
+test('code and escaped characters are shown as written', async () => {
+  const code = 'Run:\n```python\n# Count\nn = 2*3*4\n- a[0](x)\n```\nwith `*args`, not **args**';
+  assert.equal(await shown(item(3, code)), 'Run:\n# Count\nn = 2*3*4\n- a[0](x)\nwith *args, not args');
+  assert.equal(await shown(post(3, '\\# of people: 2\\*3\\*4', 'None')), '# of people: 2*3*4');
+  assert.equal(await shown(post(3, '- 2\\*3\\*4 — Sum', 'DotList', [{title: '2*3*4', subtitle: 'Sum', emoji: '⏰'}])),
+    '\x1f⏰\x1f2*3*4\x1fSum');
+});
+
+test('a code block can start next to a list marker', async () => {
+  const steps = '1. ```sh\n   npm install\n   ```\n2. **Restart** the app\n- ```\n  a*b*c\n  ```\n- *Done*';
+  assert.equal(await shown(item(3, steps)), '1.    npm install\n2. Restart the app\n• a*b*c\n• Done');
+});
+
+test('a longer fence can show a code block inside it', async () => {
+  const text = 'Paste this:\n````md\n# Title\n```js\nlet a = 1;\n```\n````\nThen **save**.';
+  assert.equal(await shown(item(3, text)), 'Paste this:\n# Title\n```js\nlet a = 1;\n```\nThen save.');
+});
+
+test('a link address can contain parentheses', async () => {
+  assert.equal(await shown(item(3, 'See [Foo](https://example.com/Foo_(bar)) now')), 'See Foo now');
+});
+
+test('a long reply is cut before its suggested replies, which stay whole', async () => {
+  for (const platform of ['emery', 'flint']) {
+    for (const length of [2950, 2985, 3100]) {
+      const text = await shown(picker(3, 'é'.repeat(20) + 'x'.repeat(length), ['Lemon pasta', 'Tomato soup']), platform);
+      assert.ok(text.endsWith('\x1eLemon pasta\x1eTomato soup'));
+      assert.ok(Buffer.byteLength(text) < 3072);
+    }
+  }
+});
+
+test('a long list is cut between rows', async () => {
+  const items = Array.from({length: 200}, (_, i) => ({title: 'Step ' + i, subtitle: 'x'.repeat(i % 40), emoji: '⏰'}));
+  const markdown = items.map(row => '- ' + row.title + (row.subtitle && ' — ' + row.subtitle)).join('\n');
+  const text = await shown(post(3, markdown, 'DotList', items), 'flint');
+  assert.match(text, /^(\x1f⏰\x1fStep \d+\x1fx*\n)+…\n\n\(More in ChatGPT\)$/);
+});
+
+test('suggestions must fit both the incoming reply and the outgoing question', async () => {
+  const long = '界'.repeat(700);
+  const medium = 'é'.repeat(800);
+  const options = [long, medium, medium + '?', 'Yes'];
+  const text = await shown(picker(3, 'Which?', options), 'flint');
+  assert.equal(text, 'Which?\x1e' + medium + '\x1eYes');
+  assert.equal(await shown(picker(3, 'Which?', options), 'emery'), ['Which?', ...options].join('\x1e'));
+});
+
+test('Markdown leaves private characters and unmatched backticks intact', async () => {
+  const text = 'Icon \ue041, literal `**stars**` and ' + '`'.repeat(1000);
+  assert.equal(await shown(item(3, text)), text.replaceAll('`**stars**`', '**stars**'));
+});

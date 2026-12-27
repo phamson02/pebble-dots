@@ -120,21 +120,29 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
   function fetch(url, {method, headers, body}) {
     const queue = [];
     let wake = () => {};
-    const read = () => queue.length ? Promise.resolve(queue.shift()) :
+    const read = () => queue.length ? queue.shift()() :
       new Promise(resolve => { wake = resolve; }).then(read);
     const request = {path: url.replace('https://chatgpt.com/backend-api', ''), method, headers, body: JSON.parse(body),
       receive(size, done) {
-        queue.push({value: new Uint8Array(size)});
-        if (done) queue.push({done});
+        queue.push(() => Promise.resolve({value: new Uint8Array(size)}));
+        if (done) queue.push(() => Promise.resolve({done}));
+        wake();
+      },
+      breakOff() {
+        queue.push(() => Promise.reject(new TypeError('network error')));
         wake();
       }};
     calls.push(request);
     override(request);
-    return Promise.resolve({status: request.status || 200, body: {getReader: () => ({read})}});
+    const cancel = () => { request.cancelled = true; return Promise.resolve(); };
+    return Promise.resolve({status: request.status || 200, body: {getReader: () => ({read, cancel})}});
   }
   vm.runInNewContext(js, {
     OfflineAudioContext: class {
-      decodeAudioData(file) { return Promise.resolve({getChannelData: () => new Float32Array(file.byteLength).map((_, i) => i % 16 < 8 ? 0.2 : -0.2)}); }
+      decodeAudioData(file) {
+        if (!file.byteLength) throw new TypeError('Empty recording');
+        return Promise.resolve({getChannelData: () => new Float32Array(file.byteLength).map((_, i) => i % 16 < 8 ? 0.2 : -0.2)});
+      }
     },
     console: {log: (...args) => logs.push(args.join(' '))},
     Date: Clock, fetch, XMLHttpRequest: XHR, atob, TextDecoder, WebSocket: live ? WebSocket : undefined,

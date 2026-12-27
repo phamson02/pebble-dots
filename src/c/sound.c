@@ -5,12 +5,15 @@
 
 #define BLOCK_SAMPLES 256
 #define PLAY_MS 30
+// Longer than the phone waits for a download.
+#define EXPIRY_MS 30000
 #define SPEAKER_MAX 100
 #define VOLUME_KEY 2
 
 static uint32_t s_received;
 static uint32_t s_decoded;
 static bool s_complete;
+static int s_silent_ms;
 static int16_t s_block[BLOCK_SAMPLES];
 static uint32_t s_block_size;
 static uint32_t s_block_written;
@@ -45,7 +48,8 @@ static void prv_play(void* context) {
         speaker_stream_write((uint8_t*)s_block + s_block_written, s_block_size - s_block_written);
     if (s_block_written < s_block_size) break;
   }
-  if (s_complete && !s_block_size) {
+  if (!s_block_size) s_silent_ms += PLAY_MS;
+  if (!s_block_size && (s_complete || s_silent_ms >= EXPIRY_MS)) {
     speaker_stream_close();
   } else {
     s_timer = app_timer_register(PLAY_MS, prv_play, NULL);
@@ -65,6 +69,7 @@ void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) 
   if (!sound_playing()) return;
   for (int i = 0; i < length; i++) g_audio[s_received++ % AUDIO_BUFFER_SIZE] = data[i];
   s_complete = last;
+  s_silent_ms = 0;
   if (first) prv_play(NULL);
 }
 

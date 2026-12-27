@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const {boot, item, metadata, signedIn} = require('./fixture');
+const {boot, item, metadata, signedIn, tick} = require('./fixture');
 const {open} = require('./watch');
 
 const posts = phone => phone.calls.filter(call => call.method === 'POST' && call.path.endsWith('/messages'));
@@ -337,6 +337,44 @@ test('a tap does not send a suggested reply that is cut off', async t => {
     await watch.settle();
     assert.equal(posts(phone).length, 0, platform);
   }
+});
+
+// Starts to read a message aloud. The phone has only sent the first piece of the sound.
+async function startReading(t) {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await watch.press('back');
+  phone.speak(1);
+  await tick();
+  phone.calls.at(-1).receive(5500);
+  await tick();
+  await phone.poll(50);
+  await phone.poll(50);
+  await watch.receive();
+  return {watch, phone};
+}
+
+test('the speaker closes when no more sound comes', async t => {
+  const {watch} = await startReading(t);
+  assert.deepEqual(await watch.wait(60000), [['7600']]);
+});
+
+test('a piece of sound that arrives twice plays once', async t => {
+  const {watch, phone} = await startReading(t);
+  // Repeating the first piece would only start the stream again.
+  const first = phone.packets.at(-1);
+  const second = {...first, INDEX: 1, TRANSFER: first.TRANSFER + 1};
+  phone.packets.push(second, second);
+  await watch.receive();
+  assert.deepEqual(await watch.wait(60000), [['15200']]);
+});
+
+test('the app menu keeps the name of the Dot until the phone sends one', async t => {
+  assert.deepEqual(await (await open(t)).close(), []);
+  const watch = await open(t);
+  await watch.link(boot(signedIn()));
+  assert.deepEqual(await watch.close(), ['glance']);
 });
 
 test('a tap cannot send a reply hidden by the narrower part of a round screen', async t => {

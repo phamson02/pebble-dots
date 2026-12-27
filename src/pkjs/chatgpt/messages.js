@@ -9,12 +9,15 @@ function posts(content) {
 }
 
 function postText(post) {
-  if (post.model_dil_v2) return unescape(post.model_dil_v2.fallbackMarkdown || '');
+  if (post.model_dil_v2) return post.model_dil_v2.fallbackMarkdown || '';
   if (post.genui_components) return '';
   return (post.parts || []).filter(part => typeof part === 'string').join('\n');
 }
 
-function unescape(markdown) { return markdown.replace(/\\([!-/:-@[-`{-~])/g, '$1'); }
+// Protect punctuation from the formatting rules. The watch cannot display NUL, so use it as a delimiter.
+function literal(text) {
+  return text.replace(/[!-/:-@[-`{-~]/g, letter => '\0' + letter.charCodeAt(0) + '\0');
+}
 
 function rows(attachments) {
   const result = [];
@@ -45,15 +48,17 @@ function plainText(content, attachments) {
     const params = content.elicitation.params || {};
     return ((params.message || '') + '\n\n(Answer this in ChatGPT)').trim();
   }
-  const text = [content.text || ''].concat(attachments.map(postText)).join('\n')
-    .replace(/^ *```.*$\n?/gm, '')
-    .replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
+  const text = [content.text || ''].concat(attachments.map(postText)).join('\n').replace(/\0/g, '')
+    .replace(/^(?:( *(?:[*+-]|\d+[.)]) +)| *)(`{3,})[^`\n]*\n([\s\S]*?)(?:^ *\2.*$\n?|(?![\s\S]))/gm,
+      (_, marker, fence, code) => (marker || '') + literal(code))
+    .replace(/\\([!-/:-@[-`{-~])|`+(?:([^`\n]+)`+)?/g, (match, escaped, code) => literal(escaped || code || match))
+    .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))+\)/g, '$1')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^( *)[*-]\s+/gm, '$1• ')
     .replace(/\*\*([^*\n]+)\*\*/g, '$1')
     .replace(/\*([^*\s](?:[^*\n]*[^*\s])?)\*/g, '$1')
-    .replace(/`([^`\n]+)`/g, '$1')
-    .replace(/\0/g, '').trim();
+    .replace(/\0(\d+)\0/g, (_, code) => String.fromCharCode(Number(code)))
+    .trim();
   if (!text && content.attachments && content.attachments.length) return '(Attachment in ChatGPT)';
   return text;
 }

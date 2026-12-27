@@ -601,3 +601,19 @@ test('one failed check does not end the wait, whatever the outage looks like', a
     assert.equal(c.packets.some(p => p.ERROR), false);
   }
 });
+
+test('an edit past the cut still changes what Read aloud says', async () => {
+  const c = boot(signedIn(), undefined, true);
+  await tick();
+  c.sockets[0].subscribe();
+  await tick();
+  c.replies.push(item(4, 'x'.repeat(3100)));
+  c.sockets[0].event('message-add');
+  await tick();
+  c.replies[0] = item(4, 'x'.repeat(3100) + ' end');
+  c.sockets[0].event('message-update');
+  await tick();
+  c.speak(c.packets.at(-1).NUMBER);
+  await tick();
+  assert.match(c.calls.at(-1).body.message_parts[0], / end$/);
+});

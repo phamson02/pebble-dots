@@ -44,7 +44,7 @@ function open(tokens, onRenew, onReject) {
       const reader = response.body.getReader();
       const read = () => reader.read().then(part => {
         if (part.done) return;
-        onPart(part.value);
+        if (onPart(part.value) === false) return reader.cancel();
         return read();
       });
       return read();

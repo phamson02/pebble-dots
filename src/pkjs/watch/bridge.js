@@ -1,9 +1,8 @@
 const {format, checkTranscript} = require('./format');
-const {limits, byteLength, cutBytes} = require('./limits');
+const {cut} = require('./limits');
 const colors = require('../colors');
 
 const CHUNK_SIZE = 400;
-const MAX_REPLY = 3000;
 const SEND_ATTEMPTS = 10;
 const RETRY_MS = 300;
 
@@ -34,16 +33,7 @@ function enqueue(packets) {
   return outbox;
 }
 
-function cut(text, length) {
-  if (text.length <= length) return text;
-  return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, '');
-}
-
 function packets(text, kind, extra) {
-  const size = limits().reply;
-  if (text.length > MAX_REPLY || byteLength(text) > size) {
-    text = cutBytes(cut(text, MAX_REPLY), size) + '…\n\n(More in ChatGPT)';
-  }
   const id = ++transfer;
   const result = [];
   while (text.length) {
@@ -99,6 +89,7 @@ module.exports = {
     return {number, turn: message.mine ? 0 : turn, send: () => enqueue(parts)};
   },
   sound(samples, index, last) {
-    return enqueue([{SOUND: samples, INDEX: index, LAST: last ? 1 : 0}]);
-  }
+    return enqueue([{TRANSFER: ++transfer, SOUND: samples, INDEX: index, LAST: last ? 1 : 0}]);
+  },
+  endReading(failed) { return enqueue([{SPEAK: failed ? 1 : 0}]); }
 };

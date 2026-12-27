@@ -117,6 +117,13 @@ async function open(t, platform = 'emery') {
       for (const next of packets) await send('packet', pack(next));
       return packets.length;
     },
+    // Closes Dots, and returns what the watch still did.
+    async close() {
+      child.stdin.end();
+      const left = [];
+      for (let line; !(line = await lines.next()).done;) left.push(line.value);
+      return left;
+    },
     // Carries packets both ways until there are no more.
     async settle() {
       while (await watch.receive() || packet) {

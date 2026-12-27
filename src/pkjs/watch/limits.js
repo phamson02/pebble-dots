@@ -16,6 +16,11 @@ function byteLength(text) {
   return size;
 }
 
+function cut(text, length) {
+  if (text.length <= length) return text;
+  return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, '');
+}
+
 function cutBytes(text, size) {
   let end = 0;
   for (const letter of text) {
@@ -26,4 +31,4 @@ function cutBytes(text, size) {
   return text.slice(0, end);
 }
 
-module.exports = {limits, byteLength, cutBytes};
+module.exports = {limits, byteLength, cut, cutBytes};

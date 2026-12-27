@@ -2,7 +2,7 @@
 // does on a watch. Its event loop is here, and obeys watch.js: it reads one command from each line
 // of the input, prints what the watch did, and ends with a line that has only a dot.
 //
-// It leaves out sound, menus, animations and the shape of a round screen. Text is measured
+// It leaves out menus, animations and the shape of a round screen. Text is measured
 // only roughly, so don't test exact positions.
 #include <malloc.h>
 #include <pebble.h>
@@ -30,7 +30,6 @@ NOTHING(animation_unschedule)
 NOTHING(animation_unschedule_all)
 NOTHING(app_comm_set_sniff_interval)
 NOTHING(app_glance_add_slice)
-NOTHING(app_glance_reload)
 NOTHING(app_message_register_outbox_failed)
 NOTHING(app_touch_navigation_enable)
 NOTHING(atan2_lookup)
@@ -76,19 +75,17 @@ NOTHING(property_animation_get_animation)
 NOTHING(quiet_time_is_active)
 NOTHING(scroll_layer_set_shadow_hidden)
 NOTHING(sin_lookup)
-NOTHING(speaker_get_status)
 NOTHING(speaker_set_volume)
-NOTHING(speaker_stop)
-NOTHING(speaker_stream_close)
-NOTHING(speaker_stream_open)
-NOTHING(speaker_stream_write)
 NOTHING(time_start_of_today)
 NOTHING(unobstructed_area_service_subscribe)
 NOTHING(unobstructed_area_service_unsubscribe)
+NOTHING(vibes_double_pulse)
 NOTHING(vibes_short_pulse)
 
 // The only one saved is whether Dots was connected. It was, so it starts by listening.
 bool persist_read_bool(const uint32_t key) { return true; }
+
+void app_glance_reload(AppGlanceReloadCallback callback, void* context) { dprintf(1, "glance\n"); }
 
 bool clock_is_24h_style(void) { return true; }
 
@@ -277,6 +274,31 @@ static void prv_talk(int ms) {
     if (s_recording) s_mic.data(samples, TALK_SAMPLES, NULL);
   }
 }
+
+// The speaker. It prints how many bytes it played.
+
+static SpeakerStatus s_speaker;
+static uint32_t s_played;
+
+SpeakerStatus speaker_get_status(void) { return s_speaker; }
+
+bool speaker_stream_open(SpeakerPcmFormat format, uint8_t volume) {
+  s_speaker = SpeakerStatusPlaying;
+  s_played = 0;
+  return true;
+}
+
+uint32_t speaker_stream_write(const void* data, uint32_t length) {
+  s_played += length;
+  return length;
+}
+
+void speaker_stop(void) {
+  if (s_speaker) dprintf(1, "played %d\n", (int)s_played);
+  s_speaker = SpeakerStatusIdle;
+}
+
+void speaker_stream_close(void) { speaker_stop(); }
 
 // Text. Each letter is half as wide as its font is high, and lines break only at spaces.
 
