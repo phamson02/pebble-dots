@@ -80,6 +80,13 @@ static void prv_idle(void) {
   s_text[0] = '\0';
 }
 
+// Only the follow-up dots end. Text can still follow a reaction, so an iOS app keeps its nudges.
+static void prv_end_followup(void) {
+  cancel_timer(&s_limit_timer);
+  s_activity = StateIdle;
+  chat_refresh();
+}
+
 static void prv_fail(const char* error) {
   question_cancel_timers();
   if (s_phase == Transcribing) recorder_cancel();
@@ -91,8 +98,7 @@ static void prv_timeout(void* context) {
   s_limit_timer = NULL;
   if (s_phase == Idle) {
     // Follow-up dots expire quietly. The original answer has already arrived.
-    prv_idle();
-    chat_refresh();
+    prv_end_followup();
   } else {
     prv_fail("No reply from your phone");
   }
@@ -208,8 +214,7 @@ void question_status(int32_t turn, State status, const char* emoji) {
       s_activity = status;
       prv_wait(Idle, ANSWER_LIMIT_MS);
     } else if (status == StateIdle) {
-      prv_idle();
-      chat_refresh();
+      prv_end_followup();
     }
   }
 }

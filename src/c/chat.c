@@ -462,20 +462,26 @@ static bool prv_remove_older(int* index) {
   return true;
 }
 
-static char* prv_copy_text(const char* text, int* index) {
+// The free memory that a text needs beside a number of other messages.
+static size_t prv_needed(const char* text, int others) {
   const size_t size = strlen(text) + 1;
+  if (others) return size + HEAP_RESERVE;
   // Another message may be open in full. The last one left needs only a menu and its own drawing.
-  const size_t least = MENU_RESERVE + (card_found(text) ? size : 0);
+  return size + MENU_RESERVE + (card_found(text) ? size : 0);
+}
+
+// The chat can already count the message that gets this text.
+static char* prv_copy_text(const char* text, int* index, bool counted) {
+  const size_t size = strlen(text) + 1;
   for (;;) {
-    const size_t reserve = s_chat.count ? HEAP_RESERVE : least;
-    char* copy = heap_bytes_free() > size + reserve ? malloc(size) : NULL;
+    char* copy = heap_bytes_free() > prv_needed(text, s_chat.count - counted) ? malloc(size) : NULL;
     if (copy) return strcpy(copy, text);
     if (!prv_remove_older(index)) return NULL;
   }
 }
 
 static bool prv_add_message(int index, bool mine, const char* text, int32_t number, time_t time) {
-  char* copy = prv_copy_text(text, &index);
+  char* copy = prv_copy_text(text, &index, false);
   if (!copy) return false;
   // Measuring a card needs memory, so it comes after making room.
   Message message = render_measure(mine, copy, number);
@@ -493,12 +499,12 @@ static bool prv_add_message(int index, bool mine, const char* text, int32_t numb
 // The old text makes room for the new one, but stays if that isn't enough.
 static bool prv_replace_message(int i, const char* text) {
   const size_t old_size = strlen(s_chat.messages[i].text);
-  while (heap_bytes_free() + old_size <= strlen(text) + HEAP_RESERVE) {
+  while (heap_bytes_free() + old_size <= prv_needed(text, s_chat.count - 1)) {
     if (!prv_remove_older(&i)) return false;
   }
   free(s_chat.messages[i].text);
   s_chat.messages[i].text = NULL;
-  char* copy = prv_copy_text(text, &i);
+  char* copy = prv_copy_text(text, &i, true);
   if (!copy) {
     prv_remove(i);
     return false;

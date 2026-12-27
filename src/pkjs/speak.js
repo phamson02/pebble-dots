@@ -7,6 +7,8 @@ const CHUNK_SAMPLES = 3800;
 const AHEAD_MS = 1500;
 const UNSETTLED = RATE / 10;
 const EXPIRY_MS = 20000;
+// sound.c closes the speaker after 30 seconds of silence, and drops what comes later.
+const SPEAKER_MS = 29000;
 
 /** @type {object | null} */
 let current = null;
@@ -97,15 +99,17 @@ function start(api, text) {
     const early = playedUntil - AHEAD_MS - Date.now();
     if (early > 0) return setTimeout(next, early);
     if (!whole && ready < CHUNK_SAMPLES) {
-      return decoding || Date.now() - playedUntil < EXPIRY_MS ? setTimeout(next, 50) : fail();
+      return Date.now() - playedUntil < EXPIRY_MS ? setTimeout(next, 50) : fail();
     }
     const chunk = samples.slice(sent, sent + CHUNK_SAMPLES);
     sent += chunk.length;
-    playedUntil = Math.max(playedUntil, Date.now()) + chunk.length * 1000 / RATE;
+    const first = !index;
     const last = whole && sent === samples.length;
     watch.sound(pack(chunk), index++, last).then(ok => {
-      if (!ok) fail();
-      else if (!last) next();
+      const now = Date.now();
+      if (!ok || (!first && now - playedUntil > SPEAKER_MS)) return fail();
+      playedUntil = Math.max(playedUntil, now) + chunk.length * 1000 / RATE;
+      if (!last) next();
       else if (reading === current) current = null;
     });
   }

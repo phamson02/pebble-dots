@@ -311,6 +311,20 @@ for (const platform of ['flint', 'emery', 'gabbro']) {
   }
 }
 
+test('typing that stops after a reaction does not stop the nudges for a paused iOS app', async t => {
+  const {watch, phone, socket, react} = await conversation(t);
+  await react('👍');
+  socket.event('is-responding-heartbeat', {source: {account_user_id: 'dot'}});
+  await watch.settle();
+  await phone.poll(5000);
+  await watch.settle();
+  assert.deepEqual(phone.packets.filter(p => p.STATUS !== undefined).slice(-2).map(p => p.STATUS), [5, 0]);
+  phone.replies.push(item(5, 'More details'));
+  await watch.wait(10000);
+  await watch.settle();
+  assert.ok((await screen(watch)).includes('More details'));
+});
+
 test('a paused iOS app still fetches the text after a reaction, and then gets no more nudges', async t => {
   const {watch, phone, react} = await conversation(t);
   await react('👍');

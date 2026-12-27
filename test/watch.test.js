@@ -507,6 +507,21 @@ test('a long reply takes the place of the whole chat before it is given up', asy
   assert.match((await watch.screen()).at(-1).text, /too large/);
 });
 
+test('a long reply that is alone in the chat can still be edited', async t => {
+  const watch = await open(t, 'flint');
+  const phone = boot(signedIn(), undefined, false, 'flint');
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  await watch.setFreeMemory(4000);
+  await answer(watch, phone, item(4, 'Long '.repeat(400).trim()));
+  const edited = 'Edit '.repeat(380).trim();
+  phone.replies[0] = item(4, edited);
+  await phone.poll();
+  await watch.settle();
+  assert.deepEqual(await chat(watch), ['Dot: ' + edited]);
+});
+
 test('a smaller revision can replace an answer the watch could not store', async t => {
   const {watch, phone} = await outOfRoom(t);
   phone.replies[0] = item(4, 'Short');
