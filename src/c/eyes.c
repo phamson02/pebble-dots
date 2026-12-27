@@ -29,10 +29,16 @@ static const Pose ASIDE[] = {
     {.ms = 150, .shut = true},
 };
 
+// The phone is gone.
+static const Pose SHUT[] = {
+    {.ms = 60000, .shut = true},
+};
+
 // A mood repeats its poses. chat.c decides which mood to show.
 static const Mood MOODS[] = {
     [EyesCalm] = {CALM, ARRAY_LENGTH(CALM)},
     [EyesAside] = {ASIDE, ARRAY_LENGTH(ASIDE)},
+    [EyesShut] = {SHUT, ARRAY_LENGTH(SHUT)},
 };
 
 static Layer* s_layer;

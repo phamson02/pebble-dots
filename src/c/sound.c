@@ -1,6 +1,7 @@
 #include "sound.h"
 
 #include "adpcm.h"
+#include "notice.h"
 #include "phone.h"
 #include "util.h"
 
@@ -42,6 +43,15 @@ static void prv_decode_block(void) {
   s_block_written = 0;
 }
 
+static void prv_show_failure(void) { notice_show("Couldn't read aloud. Try again."); }
+
+// Only the watch knows that it is silent, so it tells the phone too.
+static void prv_silent(void* context) {
+  s_timer = NULL;
+  sound_cancel();
+  prv_show_failure();
+}
+
 static void prv_play(void* context) {
   s_timer = NULL;
   if (!sound_playing()) return;
@@ -57,18 +67,21 @@ static void prv_play(void* context) {
     s_wanted = false;
     speaker_stream_close();
   } else if (s_silent_ms >= EXPIRY_MS) {
-    // Only the watch knows when it went silent, so it says so.
-    sound_cancel();
-    vibes_double_pulse();
+    prv_silent(NULL);
   } else {
     s_timer = app_timer_register(PLAY_MS, prv_play, NULL);
   }
 }
 
-bool sound_read(int32_t number) {
+void sound_read(int32_t number) {
   sound_stop();
   s_wanted = phone_speak(number, ++s_reading);
-  return s_wanted;
+  if (s_wanted) {
+    vibes_short_pulse();
+    s_timer = app_timer_register(EXPIRY_MS, prv_silent, NULL);
+  } else {
+    prv_show_failure();
+  }
 }
 
 void sound_receive(int32_t reading, const uint8_t* data, uint16_t length, bool first, bool last) {
@@ -90,7 +103,10 @@ void sound_receive(int32_t reading, const uint8_t* data, uint16_t length, bool f
   for (int i = 0; i < length; i++) g_audio[s_received++ % AUDIO_BUFFER_SIZE] = data[i];
   s_complete = last;
   s_silent_ms = 0;
-  if (first) prv_play(NULL);
+  if (first) {
+    cancel_timer(&s_timer);
+    prv_play(NULL);
+  }
 }
 
 void sound_stop(void) {
@@ -109,7 +125,12 @@ void sound_cancel(void) {
 void sound_ended(int32_t reading, bool failed) {
   if (reading != s_reading || !s_wanted) return;
   sound_stop();
-  if (failed) vibes_double_pulse();
+  if (failed) prv_show_failure();
+}
+
+// Sound proves that the phone got the request, even if its acknowledgement is lost.
+void sound_request_failed(int32_t reading) {
+  if (!sound_playing()) sound_ended(reading, true);
 }
 
 bool sound_playing(void) { return speaker_get_status() != SpeakerStatusIdle; }

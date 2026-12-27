@@ -9,6 +9,7 @@ typedef enum {
   EyesHidden = 0,
   EyesCalm,
   EyesAside,
+  EyesShut,
 } EyesMood;
 
 void eyes_load(Layer* parent);

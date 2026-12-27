@@ -80,8 +80,6 @@ NOTHING(unobstructed_area_service_unsubscribe)
 // The only one saved is whether Dots was connected. It was, so it starts by listening.
 bool persist_read_bool(const uint32_t key) { return true; }
 
-void vibes_double_pulse(void) { dprintf(1, "alarm\n"); }
-void vibes_short_pulse(void) { dprintf(1, "buzz\n"); }
 void app_glance_reload(AppGlanceReloadCallback callback, void* context) { dprintf(1, "glance\n"); }
 
 bool clock_is_24h_style(void) { return true; }
@@ -119,6 +117,31 @@ struct AppTimer {
 
 static AppTimer* s_timers;
 static uint32_t s_now;
+
+static bool s_connected;
+static ConnectionHandler s_connection_changed;
+
+bool connection_service_peek_pebble_app_connection(void) { return s_connected; }
+
+void connection_service_subscribe(ConnectionHandlers handlers) {
+  s_connection_changed = handlers.pebble_app_connection_handler;
+  s_connected = atoi(getenv("CONNECTED"));
+}
+
+void connection_service_unsubscribe(void) { s_connection_changed = NULL; }
+
+// PebbleOS ignores a vibration while another one goes on.
+static uint32_t s_vibe_end;
+
+static void prv_vibrate(const char* name, uint32_t ms) {
+  if (s_now < s_vibe_end) return;
+  s_vibe_end = s_now + ms;
+  dprintf(1, "%s\n", name);
+}
+
+void vibes_short_pulse(void) { prv_vibrate("buzz", 250); }
+void vibes_long_pulse(void) { prv_vibrate("alarm", 500); }
+void vibes_cancel(void) { s_vibe_end = s_now; }
 
 time_t time(time_t* result) { return START_TIME + s_now / 1000; }
 
@@ -550,6 +573,13 @@ Window* window_stack_pop(bool animated) {
   return window;
 }
 
+// Only the window on top is ever removed.
+bool window_stack_remove(Window* window, bool animated) {
+  if (window != s_window) return false;
+  window_stack_pop(animated);
+  return true;
+}
+
 void window_destroy(Window* window) {
   if (window == s_window) window_stack_pop(false);
   free(window);
@@ -576,6 +606,11 @@ ButtonId click_recognizer_get_button_id(ClickRecognizerRef recognizer) {
 }
 
 static void prv_press(ButtonId button, bool hold) {
+  if (!s_window->scroll) {
+    // PebbleOS closes a window with Back.
+    if (button == BUTTON_ID_BACK) window_stack_pop(true);
+    return;
+  }
   s_window->scroll->callbacks.click_config_provider(s_window);
   ClickHandler handler = (hold ? s_window->hold : s_window->click)[button];
   handler((ClickRecognizerRef)(intptr_t)button, NULL);
@@ -641,6 +676,7 @@ static void prv_obey(const char* line) {
   if (!strcmp(name, "hold")) prv_press(number, true);
   if (!strcmp(name, "tap")) prv_tap(number);
   if (!strcmp(name, "choose")) prv_choose(rest);
+  if (!strcmp(name, "connect")) s_connection_changed(s_connected = number);
   if (!strcmp(name, "talk")) prv_talk(number);
   if (!strcmp(name, "wait")) prv_wait(number);
   if (!strcmp(name, "memory")) s_free = number;

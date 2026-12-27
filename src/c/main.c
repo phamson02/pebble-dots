@@ -33,11 +33,28 @@ static void prv_set_connected(bool connected) {
   question_set_connected(connected);
 }
 
+// PebbleOS reports a lost phone after 25 seconds, and a phone that is back at once.
+static void prv_phone_changed(bool here) {
+  if (!here) {
+    voice_close();
+    sound_stop();
+  }
+  chat_set_away(!here);
+}
+
+// Nothing works without the phone, so point at the text that says so.
+static bool prv_refuse_away(void) {
+  if (!chat_away()) return false;
+  vibes_short_pulse();
+  chat_show_end();
+  return true;
+}
+
 static void prv_read_aloud(int32_t number) {
   if (!number) {
     sound_cancel();
-  } else if (sound_read(number)) {
-    vibes_short_pulse();
+  } else if (!prv_refuse_away()) {
+    sound_read(number);
   }
 }
 
@@ -89,7 +106,7 @@ static void prv_select_click(ClickRecognizerRef recognizer, void* context) {
     prv_send_recording();
   } else if (question_display() != StateFailed) {
     chat_open_selected();
-  } else if (!chat_needs_setup() && !question_retry()) {
+  } else if (!chat_needs_setup() && !prv_refuse_away() && !question_retry()) {
     prv_listen();
   }
 }
@@ -97,7 +114,7 @@ static void prv_select_click(ClickRecognizerRef recognizer, void* context) {
 static void prv_select_hold(ClickRecognizerRef recognizer, void* context) {
   if (voice_open()) {
     prv_select_click(recognizer, context);
-  } else if (!question_sending() && !chat_needs_setup()) {
+  } else if (!question_sending() && !chat_needs_setup() && !prv_refuse_away()) {
     prv_listen();
   }
 }
@@ -156,19 +173,25 @@ static void prv_init(void) {
       .latest = question_latest,
       .sound = prv_sound,
       .reading_ended = sound_ended,
+      .reading_failed = sound_request_failed,
       .send_failed = question_send_failed,
       .history_failed = prv_history_failed,
       .packet_done = recorder_packet_done,
   });
 
+  connection_service_subscribe(
+      (ConnectionHandlers){.pebble_app_connection_handler = prv_phone_changed});
+  chat_set_away(!connection_service_peek_pebble_app_connection());
+
   if (persist_read_bool(CONNECTED_KEY)) {
-    prv_listen();
+    if (!chat_away()) prv_listen();
   } else {
     question_set_connected(false);
   }
 }
 
 static void prv_deinit(void) {
+  connection_service_unsubscribe();
   if (s_named) app_glance_reload(prv_update_glance, NULL);
   question_cancel_timers();
   voice_close();

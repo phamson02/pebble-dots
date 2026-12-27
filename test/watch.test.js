@@ -406,6 +406,7 @@ test('a reading that stays silent too long fails once, and the phone stops too',
   assert.ok(recording.cancelled);
   assert.equal(phone.packets.length, sent);
   // A new reading can fail again, but not because of the old one.
+  await watch.wait(5500);
   await watch.act('Read aloud');
   phone.packets.push({READING: 1, SPEAK: 1});
   await watch.settle();
@@ -512,6 +513,116 @@ for (const [how, stop] of [
     assert.equal(watch.alarms, 0);
   });
 }
+
+test('a reading that already plays goes on when the acknowledgement of its request is lost', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await watch.press('back');
+  await watch.act('Read aloud');
+  watch.deliverPending();
+  await tick();
+  const recording = phone.calls.at(-1);
+  recording.receive(5500);
+  await tick();
+  await phone.poll(50);
+  await phone.poll(50);
+  await watch.receive();
+  assert.equal((await watch.failSend()).READING, 1);
+  recording.receive(100, true);
+  await tick();
+  await phone.poll(50);
+  await phone.poll(50);
+  await watch.receive();
+  assert.deepEqual(await watch.wait(1000), [['11200']]);
+  assert.equal(watch.alarms, 0);
+});
+
+test('a reading that never makes a sound fails once, and the phone stops too', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await watch.press('back');
+  await watch.act('Read aloud');
+  await watch.settle();
+  const recording = phone.calls.at(-1);
+  await watch.wait(29000);
+  assert.equal(watch.alarms, 0);
+  await watch.wait(2000);
+  assert.equal(watch.alarms, 1);
+  await watch.settle();
+  assert.deepEqual(watch.sent.at(-1), {SPEAK: 0, READING: 1});
+  recording.receive(100);
+  await tick();
+  assert.ok(recording.cancelled);
+  await watch.wait(60000);
+  assert.equal(watch.alarms, 1);
+});
+
+test('a reading that starts late plays for as long as any other', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await watch.press('back');
+  await watch.act('Read aloud');
+  await watch.settle();
+  await watch.wait(25000);
+  phone.calls.at(-1).receive(5500);
+  await tick();
+  await phone.poll(50);
+  await phone.poll(50);
+  await watch.receive();
+  await watch.wait(10000);
+  assert.equal(watch.alarms, 0);
+  assert.deepEqual(await watch.wait(21000), [['7600']]);
+  assert.equal(watch.alarms, 1);
+});
+
+async function notice(watch) {
+  // It waits until the menu has closed.
+  await watch.wait(500);
+  return (await watch.screen()).map(row => row.text).find(text => /aloud/.test(text));
+}
+
+test('a request to read that never arrives says so on the screen', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await watch.press('back');
+  await watch.act('Read aloud');
+  // The watch hasn't noticed yet that the phone is gone.
+  await watch.failSend();
+  assert.match(await notice(watch), /^Couldn't read aloud/);
+  assert.equal(watch.alarms, 1);
+  await watch.press('back');
+  assert.equal(await notice(watch), undefined);
+});
+
+test('a failed reading does not cover a new recording', async t => {
+  const {watch, phone} = await startReading(t);
+  phone.calls.at(-1).breakOff();
+  await watch.settle();
+  await watch.hold('select');
+  assert.equal(await notice(watch), undefined);
+});
+
+test('a reading that fails on the phone says so on the screen', async t => {
+  const {watch, phone} = await startReading(t);
+  phone.calls.at(-1).breakOff();
+  await watch.settle();
+  assert.match(await notice(watch), /^Couldn't read aloud/);
+});
+
+test('Read aloud says that it failed when the watch is still sending', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await watch.press('back');
+  await watch.act('Read aloud');
+  await watch.act('Read aloud');
+  assert.match(await notice(watch), /^Couldn't read aloud/);
+  assert.equal(watch.alarms, 1);
+});
 
 test('a request to read that gets lost fails, and ends the reading before it', async t => {
   const {watch, phone} = await startReading(t);
@@ -946,3 +1057,72 @@ for (const snapshot of ['before', 'after']) {
     assert.deepEqual(phone.packets.filter(p => p.KIND === 2).map(p => p.TURN), [1, 2]);
   });
 }
+
+const away = async watch => (await watch.screen()).some(({text}) => /^Can't reach/.test(text));
+
+for (const platform of ['emery', 'flint', 'gabbro']) {
+  test('the chat says that the phone is gone, and nothing is sent, on ' + platform, async t => {
+    const watch = await open(t, platform);
+    const phone = boot(signedIn(), undefined, false, platform);
+    await watch.link(phone);
+    await watch.press('back');
+    assert.equal(await away(watch), false);
+    await watch.connect(false);
+    assert.equal(await away(watch), true);
+    await watch.settle();
+    const sent = watch.sent.length;
+    const buzzes = watch.buzzes;
+    await watch.hold('select');
+    assert.equal(watch.buzzes, buzzes + 1);
+    await watch.talk(300);
+    await watch.press('select');
+    await watch.settle();
+    assert.equal(watch.sent.length, sent);
+    assert.equal(await away(watch), true);
+  });
+}
+
+test('Read aloud without the phone sends nothing', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await watch.press('back');
+  await watch.connect(false);
+  const sent = watch.sent.length;
+  await watch.act('Read aloud');
+  await watch.settle();
+  assert.equal(watch.sent.length, sent);
+  assert.equal(await away(watch), true);
+  await watch.connect(true);
+  assert.equal(await away(watch), false);
+  await watch.wait(1000);
+  await watch.act('Read aloud');
+  await watch.settle();
+  assert.deepEqual(watch.sent.at(-1), {SPEAK: 1, READING: 1});
+});
+
+test('Dots that opens without the phone says so instead of listening', async t => {
+  const watch = await open(t, 'emery', 1, false);
+  assert.equal(await away(watch), true);
+  await watch.talk(300);
+  assert.equal(watch.sent.length, 0);
+  // The phone's code starts once it is back.
+  await watch.connect(true);
+  await watch.link(boot(signedIn()));
+  assert.equal(await away(watch), false);
+  assert.ok((await chat(watch)).some(text => /Hello/.test(text)));
+});
+
+test('an answer shows when the phone comes back', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await speak(watch);
+  await watch.settle();
+  await watch.connect(false);
+  assert.equal(await away(watch), true);
+  await watch.connect(true);
+  assert.equal(await away(watch), false);
+  await answer(watch, phone, item(4, 'Still here'));
+  assert.ok((await chat(watch)).includes('Dot: Still here'));
+});

@@ -36,6 +36,8 @@ async function conversation(t, {platform = 'emery', text = 'Test question'} = {}
   const question = questions[0];
   async function react(emoji) {
     question.reactions = emoji ? {dot: emoji} : {};
+    // One vibration has to end before the next.
+    await watch.wait(300);
     socket.event('message-update', {message_id: question.id});
     await watch.settle();
   }
@@ -300,6 +302,7 @@ for (const platform of ['flint', 'emery', 'gabbro']) {
       assert.equal(watch.buzzes, buzzes + 1);
       await react('🎉');
       assert.equal(watch.buzzes, buzzes + 1);
+      await watch.wait(300);
       phone.replies.push(item(5, 'More details'));
       socket.event('message-add');
       await watch.settle();

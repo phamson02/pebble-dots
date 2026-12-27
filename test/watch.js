@@ -70,9 +70,9 @@ function unpack(hex) {
 }
 
 // Starts Dots on a watch, and closes it at the end of the test. A text size of 0 is Small.
-async function open(t, platform = 'emery', textSize = 1) {
+async function open(t, platform = 'emery', textSize = 1, connected = true) {
   built[platform] ||= build(platform);
-  const child = spawn(built[platform], {env: {TZ: 'UTC', TEXT_SIZE: textSize}});
+  const child = spawn(built[platform], {env: {TZ: 'UTC', TEXT_SIZE: textSize, CONNECTED: Number(connected)}});
   const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
   const closed = once(child, 'close');
   let errors = '';
@@ -104,6 +104,7 @@ async function open(t, platform = 'emery', textSize = 1) {
     press: button => send('press', Button[button]),
     hold: button => send('hold', Button[button]),
     tap: y => send('tap', y),
+    connect: on => send('connect', Number(on)),
     // Opens the menu of the selected message, and picks an action.
     async act(label) {
       await watch.press('select');

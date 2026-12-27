@@ -16,6 +16,9 @@
 #define LOADING_HEIGHT 20
 #define LABEL_HEIGHT 20
 #define LABEL_AFTER_S SECONDS_PER_HOUR
+// "Can't reach" has to fit next to the eyes.
+#define AWAY_FONT (PBL_DISPLAY_WIDTH < 180 ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD)
+#define AWAY_LINE (PBL_DISPLAY_WIDTH < 180 ? 14 : 18)
 #define TIME_GAP 6
 #define BUBBLE_PADDING 8
 #define BUBBLE_WIDTH 160
@@ -246,6 +249,8 @@ void render_layout(ChatLayout* layout, Message* messages, int count, const ChatV
   }
   layout->new_shown = view->new_message;
   if (view->eyes) {
+    // Two lines are higher than the eyes.
+    if (view->away) y += GAP;
     y = flow_place(page, y, EYES_HEIGHT);
     layout->eyes_y = y;
   }
@@ -258,7 +263,7 @@ void render_layout(ChatLayout* layout, Message* messages, int count, const ChatV
     }
     y += size.h + GAP;
   } else if (view->eyes) {
-    y += EYES_HEIGHT + GAP;
+    y += EYES_HEIGHT + (view->away ? 2 * GAP : GAP);
   }
   layout->bottom_y = y;
 #ifdef PBL_ROUND
@@ -380,6 +385,15 @@ static void prv_draw_time(GContext* ctx, Page page, time_t time, int16_t y) {
   prv_draw_text(ctx, text, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                 GRect(prv_eyes_end(page, y), y, PBL_DISPLAY_WIDTH, EYES_HEIGHT), SMALL_COLOR,
                 GTextAlignmentLeft);
+}
+
+static void prv_draw_away(GContext* ctx, Page page, int16_t y) {
+  const GRect row = flow_row(page, y, EYES_HEIGHT, TEXT_INSET);
+  const int16_t x = prv_eyes_end(page, y);
+  prv_draw_text(ctx, "Can't reach\nyour phone", fonts_get_system_font(AWAY_FONT),
+                GRect(x, y + EYES_HEIGHT / 2 - AWAY_LINE - TEXT_LIFT / 2,
+                      row.origin.x + row.size.w - x, 3 * AWAY_LINE),
+                ERROR_COLOR, GTextAlignmentLeft);
 }
 
 // Your next message is white until it is sent.
@@ -515,7 +529,7 @@ void render_chat(GContext* ctx, const ChatLayout* layout, const Message* message
     prv_draw_setup(ctx, size, view->picture);
     return;
   }
-  if (!view->loaded && !count && view->state == StateIdle) {
+  if (!view->loaded && !count && !view->away && view->state == StateIdle) {
     prv_draw_loading(ctx, page_still(0, view->rest));
   }
   const int selected = view->selected;
@@ -572,6 +586,8 @@ void render_chat(GContext* ctx, const ChatLayout* layout, const Message* message
 
   if (view->new_message || view->listening) {
     prv_draw_draft(ctx, prv_draft_page(layout, view), view, layout);
+  } else if (view->eyes && view->away) {
+    prv_draw_away(ctx, end, layout->eyes_y);
   } else if (view->eyes) {
     prv_draw_time(ctx, end, messages[count - 1].time, layout->eyes_y);
   }
