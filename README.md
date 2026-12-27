@@ -48,7 +48,7 @@ For shorter answers, turn on **Watch-friendly answers** in Settings and tap **Te
 
 ## Build
 
-You need the Pebble SDK (tested with 4.44), Node.js 22 or newer, and `unzip`.
+You need the Pebble SDK (tested with 4.44), Node.js 22 or newer, `unzip`, and GCC or Clang on Linux for the tests of the watch code.
 
 ```sh
 git clone https://github.com/phamson02/pebble-dots.git

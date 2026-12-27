@@ -22,7 +22,7 @@ jobs:
       - run: npm --prefix tools ci --ignore-scripts
       - run: npm run lint
       - name: Check the C formatting
-        run: uvx clang-format==23.1.8 --dry-run --Werror src/c/*.[ch]
+        run: uvx clang-format==23.1.8 --dry-run --Werror src/c/*.[ch] test/*.c
 
   test:
     runs-on: ubuntu-latest

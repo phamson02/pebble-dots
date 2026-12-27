@@ -72,6 +72,10 @@ A round screen rests only on stops. Layout decides them all: the pages of each r
 - Keep the AppMessage key order in [package.json](package.json) stable. Match status values in [chat_types.h](src/c/chat_types.h) and message kinds in [phone.c](src/c/phone.c) with [watch/bridge.js](src/pkjs/watch/bridge.js).
 - Keep big values off the stack in anything that draws or measures. An app has 2 KB of stack on Pebble 2 Duo, and the watch's own text drawing takes about 1.2 KB of it. The flags in [wscript](wscript) also help to keep it shallow.
 
+## Testing both sides
+
+[watch.test.js](test/watch.test.js) runs the real code of the watch and the phone together. [pebble.c](test/pebble.c) stands in for PebbleOS, [watch.js](test/watch.js) builds it with src/c for this computer and presses the buttons, and [fixture.js](test/fixture.js) is the phone. Packets and time move only when a test says so, so it can stop with a packet on its way. Memory errors and leaks fail the test. It measures text only roughly and leaves out touch, sound, menus and the shape of a round screen, so check layout in the emulator. It can't show whether the stack is deep enough. If a test needs a call that does nothing in pebble.c, write it there.
+
 ## Adding a watch
 
 1. Add its platform to `targetPlatforms` in [package.json](package.json). A round watch also needs it on the `SELECT_TO_SEND` image, because the watch can't draw text along a curve.
