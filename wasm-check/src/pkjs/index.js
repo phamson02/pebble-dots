@@ -1,5 +1,6 @@
 // Keep the startup path usable even when the companion has no WebAssembly object.
 var last = null;
+var playback = require('./playback');
 
 function bytes(text) {
   var alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -79,9 +80,13 @@ function run(id) {
 // The watch polls until it gets a matching answer. A dropped reply should
 // resend the original measurement, never repeat a cold start for the same ID.
 Pebble.addEventListener('appmessage', function(event) {
-  var id = event.payload.RUN;
+  var data = event.payload;
+  if (data.STOP) return playback.stop(data.STOP);
+  if (data.PLAY) return playback.start(data.PLAY, bytes);
+  var id = data.RUN;
   if (!(id > 0)) return;
   if (!last || last.RUN !== id) {
+    playback.stop();
     last = run(id);
     if (typeof console !== 'undefined') console.log('Wasm Check ' + JSON.stringify(last));
   }

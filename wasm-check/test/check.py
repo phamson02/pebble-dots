@@ -1,5 +1,8 @@
 """Execute the packaged companion JS inside JavaScriptCore, with and without Wasm."""
+import array
+import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -59,3 +62,26 @@ with tempfile.TemporaryDirectory() as tmp:
         packets = json.loads(subprocess.check_output(args, text=True))
         assert all(p['RESULT']==expected for p in packets), (expected, packets)
         print('OK', packets[0])
+
+    # A real Opus decode and the packaged JS drive the C receiver through a lost ACK.
+    encoded = Path(tmp)/'sound.bin'
+    script.write_text(mock + '\n' + app + '\nvar scriptArgs = arguments;\n' +
+                      Path('test/stream.js').read_text())
+    trace = json.loads(subprocess.check_output(
+        [jsc, '--useJIT=false', str(script), '--', str(encoded)], text=True))
+    first_pcm = None
+    timeline = ''.join(f'{int(ms)} {index}\n' for ms, index in trace).encode()
+    for platform in ['EMERY', 'FLINT']:
+        receiver = Path(tmp)/platform
+        subprocess.run(['cc', '-std=c11', '-Wall', '-Werror', '-Itest/fake', '-Isrc/c',
+                        '-DPBL_PLATFORM_'+platform, '-DPBL_SPEAKER', 'test/stream.c',
+                        'src/c/playback.c', '../src/c/adpcm.c', '-o', receiver], check=True)
+        pcm = subprocess.check_output([receiver, encoded], input=timeline)
+        samples = array.array('h', pcm)
+        assert len(samples) == 80000
+        assert -32768 < min(samples) < -16000 and 16000 < max(samples) < 32767
+        assert first_pcm is None or pcm == first_pcm
+        first_pcm = pcm
+        if 'CHECK_PCM' in os.environ:
+            Path(os.environ['CHECK_PCM']).write_bytes(pcm)
+        print(platform, len(pcm), hashlib.sha256(pcm).hexdigest())

@@ -1,4 +1,10 @@
 #include <pebble.h>
+#ifdef PBL_SPEAKER
+#include "playback.h"
+#define INBOX_SIZE 2048
+#else
+#define INBOX_SIZE 124
+#endif
 
 static Window* window;
 static AppTimer* timer;
@@ -55,7 +61,18 @@ static void draw(Layer* layer, GContext* ctx) {
        : pending      ? "Please wait"
                       : code,
        FONT_KEY_GOTHIC_18);
-  if (!pending) line(ctx, mid + 44, w, "Select to retry", FONT_KEY_GOTHIC_14_BOLD);
+  if (result == PASS) {
+#ifdef PBL_SPEAKER
+    const char* audio = playback_status();
+    line(ctx, mid + 36, w, audio ? audio : "Audio ready", FONT_KEY_GOTHIC_18_BOLD);
+    line(ctx, mid + 58, w, playback_active() ? "Select to stop" : "Select to play",
+         FONT_KEY_GOTHIC_14_BOLD);
+#else
+    line(ctx, mid + 36, w, "No speaker", FONT_KEY_GOTHIC_18_BOLD);
+    line(ctx, mid + 58, w, "Select to retry", FONT_KEY_GOTHIC_14_BOLD);
+#endif
+  } else if (!pending)
+    line(ctx, mid + 44, w, "Select to retry", FONT_KEY_GOTHIC_14_BOLD);
 }
 
 static void finish(int status) {
@@ -81,6 +98,16 @@ static int value(DictionaryIterator* it, uint32_t key) {
 }
 
 static void receive(DictionaryIterator* it, void* context) {
+#ifdef PBL_SPEAKER
+  if (result == PASS && playback_active()) {
+    Tuple* sound = dict_find(it, MESSAGE_KEY_SOUND);
+    const bool valid = sound && sound->type == TUPLE_BYTE_ARRAY;
+    playback_receive(value(it, MESSAGE_KEY_PLAY), value(it, MESSAGE_KEY_INDEX),
+                     valid ? sound->value->data : NULL, valid ? sound->length : 0,
+                     value(it, MESSAGE_KEY_ERROR));
+    return;
+  }
+#endif
   if (result != WAITING || value(it, MESSAGE_KEY_RUN) != run_id) return;
   int status = value(it, MESSAGE_KEY_RESULT);
   if (status < PASS || status > BAD_PCM) return;
@@ -108,9 +135,27 @@ static void poll(void* context) {
   timer = app_timer_register(1000, poll, NULL);
 }
 
+#ifdef PBL_SPEAKER
+static uint16_t play_id;
+
+void playback_changed(void) { layer_mark_dirty(window_get_root_layer(window)); }
+
+void playback_command(uint16_t id, bool stop) {
+  DictionaryIterator* it;
+  if (app_message_outbox_begin(&it) == APP_MSG_OK) {
+    dict_write_uint16(it, stop ? MESSAGE_KEY_STOP : MESSAGE_KEY_PLAY, id);
+    app_message_outbox_send();
+  }
+}
+#endif
+
 static void start(ClickRecognizerRef recognizer, void* context) {
+#ifdef PBL_SPEAKER
+  if (playback_active()) return;
+  playback_cancel();
+#endif
   if (timer) return;
-  if (result == LINK_ERROR && app_message_open(124, 32) != APP_MSG_OK) {
+  if (result == LINK_ERROR && app_message_open(INBOX_SIZE, 32) != APP_MSG_OK) {
     finish(LINK_ERROR);
     return;
   }
@@ -120,7 +165,27 @@ static void start(ClickRecognizerRef recognizer, void* context) {
   poll(NULL);
 }
 
-static void clicks(void* context) { window_single_click_subscribe(BUTTON_ID_SELECT, start); }
+static void select_click(ClickRecognizerRef recognizer, void* context) {
+#ifdef PBL_SPEAKER
+  if (result == PASS) {
+    if (playback_active())
+      playback_cancel();
+    else {
+      play_id = play_id % 32767 + 1;
+      playback_start(play_id);
+    }
+    return;
+  }
+#endif
+  start(recognizer, context);
+}
+
+static void clicks(void* context) {
+  window_single_click_subscribe(BUTTON_ID_SELECT, select_click);
+#ifdef PBL_SPEAKER
+  window_single_click_subscribe(BUTTON_ID_UP, start);
+#endif
+}
 
 int main(void) {
   window = window_create();
@@ -130,9 +195,15 @@ int main(void) {
   window_stack_push(window, true);
   app_message_register_inbox_received(receive);
   run_id = (uint16_t)time(NULL);
+#ifdef PBL_SPEAKER
+  play_id = run_id;
+#endif
   result = LINK_ERROR;
   start(NULL, NULL);
   app_event_loop();
+#ifdef PBL_SPEAKER
+  playback_cancel();
+#endif
   if (timer) app_timer_cancel(timer);
   app_message_deregister_callbacks();
   window_destroy(window);

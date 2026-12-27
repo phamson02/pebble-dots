@@ -1,17 +1,22 @@
-# Wasm Check 1.0
+# Wasm Check 1.1
 
-**[Download Wasm Check for Pebble](https://raw.githubusercontent.com/phamson02/pebble-dots/wasm-check/wasm-check/wasm-check.pbw)** (186 KiB)
+**[Download Wasm Check for Pebble](https://raw.githubusercontent.com/phamson02/pebble-dots/wasm-check/wasm-check/wasm-check.pbw?v=1.1.0)**
 
-This standalone Pebble diagnostic checks whether the connected phone's PebbleKit JS runtime can run the WebAssembly Opus decoder being evaluated for Dots. It has its own app ID, requests no permissions and uses only bundled data. It makes no network requests, plays no sound and needs no account.
+Wasm Check tests whether the paired phone can run the WebAssembly Opus decoder for Dots. On Pebble Time 2 and Pebble 2 Duo, you can also play a five-second voice sample through the watch. It installs separately from Dots, uses no network or account and sends no report. Version 1.1 replaces Wasm Check 1.0.
 
 ## Test on an iPhone
 
-1. Download `wasm-check.pbw` on the paired iPhone. Open the file with the Pebble app. If needed, use the Share menu in Files. Install it, then launch **Wasm Check** on the watch.
-2. Keep the iPhone unlocked with Pebble in the foreground for the first test. The result normally appears within seconds. The watch waits up to 12 seconds for the phone.
-3. Photograph the result or copy the exact wording and numbers. Include the iOS version, Pebble companion app version and watch model. No logs or account information are needed.
-4. Press the middle button to repeat. Optionally lock the phone and repeat once more, labelling the two results separately. Share them manually with the developer. The app sends no report.
+1. Download `wasm-check.pbw` on the paired iPhone. Open it with the Pebble app using **Share** in Files if needed. Install it, then launch **Wasm Check** on the watch.
+2. Keep the iPhone unlocked with Pebble in the foreground. Allow up to 12 seconds. Photograph the result, including any timings or code.
+3. If you see **PASS** and **Audio ready**, press **Select** (the middle button). The watch plays at **100% volume**. Press Select again to stop. You should hear “Hello from Dots. If you can hear this, audio playback is working.”
+4. Leave Wasm Check open on the watch. Lock the iPhone, wait 30 seconds, then press **Select** to play again while the phone stays locked.
+5. Send the developer the photo, watch model, iOS version and Pebble app version. For each playback, report the final screen text, whether you heard the first and last words, how loud it was and any pauses or distortion.
+
+If playback is unavailable, the decoder result alone is useful. Press **Select** to retry the decoder on a failure or **No speaker**. On a speaker watch with **PASS**, press **Up** while idle to rerun the decoder.
 
 ## Reading the screen
+
+**PASS** describes the decoder only. **Stream ended** means the watch finished feeding its speaker and the speaker returned to idle. Only the listener can confirm audible playback. If playback stops early, report the exact message. **No audio reply** means the phone did not deliver the first audio packet within the timeout.
 
 | Result | Meaning |
 | --- | --- |
@@ -28,16 +33,18 @@ Init measures unpacking the module, synchronous compilation, instantiation and d
 
 ## Build and verification
 
-The prebuilt PBW above is ready to install. Developers can rebuild it from the repository root with Node 22, Python 3, Pebble Tool 5.5.1 and Pebble SDK 4.44.
+The prebuilt PBW above is ready to install. Check out the full branch for the shared Dots ADPCM sources. Build from the repository root with Node 22, Python 3, Pebble Tool 5.5.1 and Pebble SDK 4.44.
 
 ```sh
 cd wasm-check
 npm run build
 ```
 
-The output is `build/wasm-check.pbw`. The project requires no npm packages. Run `npm test` to rebuild and exercise the packaged JavaScript with Linux JavaScriptCoreGTK at `/usr/lib/webkitgtk-6.0/jsc`. The tests run the actual decoder with JIT disabled, disable Wasm in a separate process, simulate failures and check lost replies and retries. The local watch emulator returned code 02. The purpose of the iPhone test is to check the runtime on that phone.
+The output is `build/wasm-check.pbw`. The project requires no npm packages. Run `npm test` with a C11 compiler (`cc`) to rebuild and exercise the packaged JavaScript with Linux JavaScriptCoreGTK at `/usr/lib/webkitgtk-6.0/jsc`. The tests run the actual decoder with JIT disabled, disable Wasm in a separate process, simulate failures and check lost replies and retries. The tests also pass the packaged JavaScript's audio through the watch's C receiver and Dots ADPCM decoder with a simulated speaker on both supported platforms. They cover cancellation, partial writes, a lost acknowledgement, a stalled link and replay. The local watch emulator returned code 02. The purpose of the iPhone test is to check the runtime on that phone.
 
 The checked-in [decoder](assets/opus.wasm) uses libopus 1.6.1 and the [C wrapper](decoder/local.c). The [libopus license](assets/LICENSE-libopus) is also inside the PBW. The test data consists of twelve 20 ms packets of synthetic noise and the corresponding native mono PCM at 16 kHz.
+
+The [spoken sample](assets/voice.opus) is AI-generated speech made with Sound. The build strips the Ogg container and preserves the Opus pre-skip. On Select, the phone decodes the sample, filters it and sends 40,000 bytes of ADPCM over AppMessage. The watch reconstructs 80,000 mono samples at 16 kHz. This exercises offline playback without contacting the Dots speech service.
 
 ### Optional decoder rebuild
 

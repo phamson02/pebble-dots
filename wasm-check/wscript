@@ -28,7 +28,10 @@ def build(ctx):
         ctx.env = ctx.all_envs[platform]
         ctx.set_group(platform)
         elf = ctx.env.BUILD_DIR + '/pebble-app.elf'
-        ctx.pbl_build(source=['src/c/main.c'], target=elf, bin_type='app')
+        sources = ['src/c/main.c']
+        if platform in ('emery', 'flint'):
+            sources.extend(['src/c/playback.c', '../src/c/adpcm.c'])
+        ctx.pbl_build(source=sources, target=elf, bin_type='app')
         binaries.append({'platform': platform, 'app_elf': elf})
     ctx.env = default
     ctx.set_group('bundle')
