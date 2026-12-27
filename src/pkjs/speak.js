@@ -110,11 +110,12 @@ function start(api, text, id) {
     });
   }
 
-  api.speak(text, part => {
+  // Without fetch, as on an iPhone, this throws at once.
+  Promise.resolve().then(() => api.speak(text, part => {
     if (reading !== current) return false;
     parts.push(part);
     size += part.length;
-  }).then(() => { complete = true; }).catch(fail);
+  })).then(() => { complete = true; }).catch(fail);
   next();
 }
 

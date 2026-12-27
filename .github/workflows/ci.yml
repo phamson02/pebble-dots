@@ -40,3 +40,5 @@ jobs:
         run: pebble build
       - name: Test
         run: node --test test/*.test.js
+      - name: Test as an iPhone
+        run: DOTS_PHONE=PKJS node --test test/{delivery,device,dictation,network,pressure,reactions}.test.js
