@@ -1,6 +1,7 @@
 #include "sound.h"
 
 #include "adpcm.h"
+#include "phone.h"
 #include "util.h"
 
 #define BLOCK_SAMPLES 256
@@ -13,6 +14,7 @@
 static uint32_t s_received;
 static uint32_t s_decoded;
 static bool s_complete;
+static bool s_expired;
 static int s_silent_ms;
 static int16_t s_block[BLOCK_SAMPLES];
 static uint32_t s_block_size;
@@ -38,6 +40,14 @@ static void prv_decode_block(void) {
   s_block_written = 0;
 }
 
+// Only the watch knows when it went silent, so it says so and stops the phone.
+static void prv_expire(void) {
+  speaker_stream_close();
+  s_expired = true;
+  vibes_double_pulse();
+  phone_speak(0);
+}
+
 static void prv_play(void* context) {
   s_timer = NULL;
   if (!sound_playing()) return;
@@ -49,8 +59,10 @@ static void prv_play(void* context) {
     if (s_block_written < s_block_size) break;
   }
   if (!s_block_size) s_silent_ms += PLAY_MS;
-  if (!s_block_size && (s_complete || s_silent_ms >= EXPIRY_MS)) {
+  if (!s_block_size && s_complete) {
     speaker_stream_close();
+  } else if (s_silent_ms >= EXPIRY_MS) {
+    prv_expire();
   } else {
     s_timer = app_timer_register(PLAY_MS, prv_play, NULL);
   }
@@ -75,7 +87,15 @@ void sound_receive(const uint8_t* data, uint16_t length, bool first, bool last) 
 
 void sound_stop(void) {
   cancel_timer(&s_timer);
+  s_expired = false;
   speaker_stop();
+}
+
+void sound_ended(bool failed) {
+  // The phone can report a failure that the watch has already noticed.
+  const bool noticed = s_expired;
+  sound_stop();
+  if (failed && !noticed) vibes_double_pulse();
 }
 
 bool sound_playing(void) { return speaker_get_status() != SpeakerStatusIdle; }

@@ -78,11 +78,11 @@ NOTHING(speaker_set_volume)
 NOTHING(time_start_of_today)
 NOTHING(unobstructed_area_service_subscribe)
 NOTHING(unobstructed_area_service_unsubscribe)
-NOTHING(vibes_double_pulse)
 
 // The only one saved is whether Dots was connected. It was, so it starts by listening.
 bool persist_read_bool(const uint32_t key) { return true; }
 
+void vibes_double_pulse(void) { dprintf(1, "alarm\n"); }
 void vibes_short_pulse(void) { dprintf(1, "buzz\n"); }
 void app_glance_reload(AppGlanceReloadCallback callback, void* context) { dprintf(1, "glance\n"); }
 

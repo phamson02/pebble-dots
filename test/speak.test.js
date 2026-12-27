@@ -132,8 +132,17 @@ test('a slow delivery does not end a reading that has been downloaded', async ()
   assert.deepEqual(sounds(c), [[0, 1900, 0], [1, 900, 1]]);
 });
 
-test('a delivery that is too slow for the speaker of the watch is a failure', async () => {
-  assert.deepEqual(ended(await delay(32000)), [1]);
+test('a pause before the rest is decoded does not end the reading', async () => {
+  const c = boot(signedIn());
+  c.setTime(Date.now());
+  const recording = await begin(c);
+  recording.receive(100, true);
+  await tick();
+  c.setTime(Date.now() + 25000);
+  await c.poll(50);
+  await c.poll(50);
+  assert.deepEqual(ended(c), []);
+  assert.deepEqual(sounds(c), [[0, 1900, 0], [1, 900, 1]]);
 });
 
 test('a slow first piece only delays the reading', async () => {

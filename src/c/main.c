@@ -42,11 +42,6 @@ static void prv_sound(const uint8_t* data, uint16_t length, bool first, bool las
   if (!voice_open() && !recorder_busy()) sound_receive(data, length, first, last);
 }
 
-static void prv_reading_ended(bool failed) {
-  sound_stop();
-  if (failed) vibes_double_pulse();
-}
-
 static void prv_listen(void) {
   if (sound_playing()) prv_read_aloud(0);
   question_listen();
@@ -156,7 +151,7 @@ static void prv_init(void) {
       .older = chat_show_history,
       .latest = question_latest,
       .sound = prv_sound,
-      .reading_ended = prv_reading_ended,
+      .reading_ended = sound_ended,
       .send_failed = question_send_failed,
       .history_failed = prv_history_failed,
       .packet_done = recorder_packet_done,

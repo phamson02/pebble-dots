@@ -54,6 +54,8 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
   const events = {}, packets = [], calls = [], timers = new Map();
   let url;
   let drop = () => false;
+  let hold = () => false;
+  const held = [];
   const attempts = [];
   const replies = [];
   const history = [item(2, 'Hello'), item(1, 'Hi', true)];
@@ -165,7 +167,8 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
         attempts.push(packet);
         if (drop(packet)) return fail();
         packets.push(packet);
-        ok();
+        if (hold(packet)) held.push(ok);
+        else ok();
       }
     }
   });
@@ -178,6 +181,9 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
     storage, packets, calls, replies, history, room, config, timers, sockets, attempts, logs,
     setTime(ms) { now = ms; },
     dropWhen(predicate) { drop = predicate; },
+    // The watch gets the packet, but the phone only hears so later.
+    holdWhen(predicate) { hold = predicate; },
+    acknowledge() { held.splice(0).forEach(ok => ok()); },
     ask(turn, text = 'Question', number = 0) {
       events.appmessage({payload: {QUESTION: text, NUMBER: number, TURN: turn}});
     },

@@ -389,6 +389,62 @@ test('the speaker closes when no more sound comes', async t => {
   assert.deepEqual(await watch.wait(60000), [['7600']]);
 });
 
+test('a reading that stays silent too long fails once, and the phone stops too', async t => {
+  const {watch, phone} = await startReading(t);
+  const recording = phone.calls.at(-1);
+  await watch.wait(31000);
+  assert.equal(watch.alarms, 1);
+  // The phone can notice at the same time.
+  phone.packets.push({SPEAK: 1});
+  await watch.receive();
+  assert.equal(watch.alarms, 1);
+  await watch.settle();
+  const sent = phone.packets.length;
+  recording.receive(100, true);
+  await tick();
+  await phone.poll(50);
+  assert.ok(recording.cancelled);
+  assert.equal(phone.packets.length, sent);
+  // A new reading can fail again.
+  phone.packets.push({SPEAK: 1});
+  await watch.receive();
+  assert.equal(watch.alarms, 2);
+});
+
+test('an acknowledgement that comes after the speaker closed does not cut the sound off silently', async t => {
+  const watch = await open(t);
+  const phone = boot(signedIn());
+  await watch.link(phone);
+  await watch.press('back');
+  phone.holdWhen(p => p.SOUND);
+  phone.speak(1);
+  await tick();
+  phone.calls.at(-1).receive(11000, true);
+  await tick();
+  await phone.poll(50);
+  await phone.poll(50);
+  await watch.receive();
+  await watch.wait(32000);
+  assert.equal(watch.alarms, 1);
+  phone.holdWhen(() => false);
+  phone.acknowledge();
+  await watch.settle();
+  // The late pieces neither play nor fail a second time.
+  assert.deepEqual(await watch.wait(60000), []);
+  assert.equal(watch.alarms, 1);
+});
+
+test('a reading that plays to its end does not fail', async t => {
+  const {watch, phone} = await startReading(t);
+  phone.calls.at(-1).receive(100, true);
+  await tick();
+  await phone.poll(50);
+  await phone.poll(50);
+  await watch.receive();
+  await watch.wait(60000);
+  assert.equal(watch.alarms, 0);
+});
+
 test('a piece of sound that arrives twice plays once', async t => {
   const {watch, phone} = await startReading(t);
   // Repeating the first piece would only start the stream again.
