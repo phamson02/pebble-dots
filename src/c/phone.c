@@ -70,7 +70,7 @@ static void prv_outbox_failed(DictionaryIterator* iter, AppMessageResult reason,
   if (turn)
     s_handlers.send_failed(turn->value->int32);
   else if (reading)
-    s_handlers.reading_ended(reading->value->int32, true);
+    s_handlers.reading_failed(reading->value->int32);
   else if (dict_find(iter, MESSAGE_KEY_OLDER))
     s_handlers.history_failed();
   s_handlers.packet_done(false);

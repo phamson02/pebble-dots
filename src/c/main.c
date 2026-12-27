@@ -36,8 +36,8 @@ static void prv_set_connected(bool connected) {
 static void prv_read_aloud(int32_t number) {
   if (!number) {
     sound_cancel();
-  } else if (sound_read(number)) {
-    vibes_short_pulse();
+  } else {
+    sound_read(number);
   }
 }
 
@@ -156,6 +156,7 @@ static void prv_init(void) {
       .latest = question_latest,
       .sound = prv_sound,
       .reading_ended = sound_ended,
+      .reading_failed = sound_request_failed,
       .send_failed = question_send_failed,
       .history_failed = prv_history_failed,
       .packet_done = recorder_packet_done,

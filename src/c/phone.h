@@ -19,6 +19,8 @@ typedef struct {
   bool (*latest)(int32_t turn, bool mine, const char* text, int32_t number, time_t sent, bool edit);
   void (*sound)(int32_t reading, const uint8_t* data, uint16_t length, bool first, bool last);
   void (*reading_ended)(int32_t reading, bool failed);
+  // The phone didn't acknowledge the request.
+  void (*reading_failed)(int32_t reading);
   void (*send_failed)(int32_t turn);
   void (*history_failed)(void);
   void (*packet_done)(bool sent);
