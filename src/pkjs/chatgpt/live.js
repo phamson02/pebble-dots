@@ -10,6 +10,12 @@ const SUBSCRIBE = JSON.stringify([
   {id: 2, command: {type: 'subscribe', topic_id: TOPIC}}
 ]);
 
+// An iPhone has no TextDecoder.
+function decode(buffer) {
+  const hex = byte => '%' + (byte + 256).toString(16).slice(1);
+  return decodeURIComponent(Array.from(new Uint8Array(buffer), hex).join(''));
+}
+
 module.exports = function subscribe(api, room, handlers) {
   let socket, timer;
   let stopped = false;
@@ -95,7 +101,7 @@ module.exports = function subscribe(api, room, handlers) {
         if (socket !== ws) return;
         let frames;
         try {
-          const text = typeof event.data === 'string' ? event.data : new TextDecoder().decode(event.data);
+          const text = typeof event.data === 'string' ? event.data : decode(event.data);
           frames = JSON.parse(text);
         } catch (_) { return; }
         if (Array.isArray(frames)) frames.forEach(handle);

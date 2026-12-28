@@ -26,7 +26,11 @@ function signedIn(access = fixtureToken()) {
   return new Map([['dots.device', JSON.stringify({access, refresh: 'refresh-1'})]]);
 }
 
-function boot(storage = new Map(), override = () => {}, live = false, platform, userAgent) {
+// PebbleKit JS calls itself PKJS on an iPhone. It runs without a browser there, so it has none of
+// these: JavascriptCoreJsRunner.kt in github.com/coredevices/mobileapp has all that it adds.
+const BROWSER_ONLY = ['fetch', 'OfflineAudioContext', 'TextDecoder'];
+
+function boot(storage = new Map(), override = () => {}, live = false, platform, userAgent = process.env.DOTS_PHONE) {
   const sockets = [], logs = [];
   let now;
   class Clock extends Date {
@@ -143,7 +147,7 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
     const cancel = () => { request.cancelled = true; return Promise.resolve(); };
     return Promise.resolve({status: request.status || 200, body: {getReader: () => ({read, cancel})}});
   }
-  vm.runInNewContext(js, {
+  const globals = {
     OfflineAudioContext: class {
       decodeAudioData(file) {
         if (!file.byteLength) throw new TypeError('Empty recording');
@@ -171,7 +175,9 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
         else ok();
       }
     }
-  });
+  };
+  if (userAgent === 'PKJS') BROWSER_ONLY.forEach(name => delete globals[name]);
+  vm.runInNewContext(js, globals);
   let recorder;
   events.ready();
   function config(data) {

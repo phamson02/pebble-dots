@@ -134,6 +134,8 @@ DOTS_RUNS=1000 node --test test/network.test.js test/pressure.test.js test/inter
 DOTS_SEED=6 node --test test/network.test.js
 ```
 
+`DOTS_PHONE=PKJS` runs the tests as an iPhone, where PebbleKit JS has no browser around it: no `fetch`, audio decoder or `TextDecoder`. Read aloud doesn't work there yet, so its tests fail. CI runs the files without it.
+
 The test name includes the seed. Setting both variables runs a range starting at that seed.
 
 ## Adding a watch
