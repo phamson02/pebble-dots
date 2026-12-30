@@ -118,7 +118,8 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
         this.status = 200;
         const result = override(this) || response(this);
         if (this.stalled) return;
-        this.responseText = JSON.stringify(result);
+        if (this.responseType === 'arraybuffer') this.response = result;
+        else this.responseText = JSON.stringify(result);
         this.onload();
       });
     }
@@ -143,7 +144,7 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
     const cancel = () => { request.cancelled = true; return Promise.resolve(); };
     return Promise.resolve({status: request.status || 200, body: {getReader: () => ({read, cancel})}});
   }
-  vm.runInNewContext(js, {
+  const globals = {
     OfflineAudioContext: class {
       decodeAudioData(file) {
         if (!file.byteLength) throw new TypeError('Empty recording');
@@ -171,7 +172,13 @@ function boot(storage = new Map(), override = () => {}, live = false, platform, 
         else ok();
       }
     }
-  });
+  };
+  if (userAgent === 'PKJS') {
+    delete globals.fetch;
+    delete globals.OfflineAudioContext;
+    delete globals.TextDecoder;
+  }
+  vm.runInNewContext(js, globals);
   let recorder;
   events.ready();
   function config(data) {

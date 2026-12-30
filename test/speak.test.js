@@ -29,8 +29,11 @@ test('only the chosen message is read, whether old or new', async () => {
 
 test('sound plays while the rest is still downloading, and only the final piece is marked last', async () => {
   const c = boot(signedIn());
+  const text = 'Keep the entire reply in one Android stream. '.repeat(6).trim();
+  c.history[0].content.text = text;
   await tick();
   const recording = await read(c, 1);
+  assert.deepEqual(recording.body.message_parts, [text]);
   recording.receive(1000);
   await tick();
   await c.poll(50);
@@ -46,6 +49,7 @@ test('sound plays while the rest is still downloading, and only the final piece 
   await c.poll(50);
   await c.poll(50);
   assert.deepEqual(sounds(c), [[0, 1900, 0], [1, 900, 1]]);
+  assert.equal(recordings(c).length, 1);
   const heard = unpack(c.packets.filter(p => p.SOUND).flatMap(p => Array.from(p.SOUND)));
   assert.ok(heard.every((sample, i) => i < 160 || i % 16 !== 4 || sample > 1000));
   assert.ok(heard.every((sample, i) => i < 160 || i % 16 !== 12 || sample < -1000));

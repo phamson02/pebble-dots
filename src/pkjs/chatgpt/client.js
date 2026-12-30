@@ -173,8 +173,9 @@ function client(tokens, onRenew, onReject) {
       if (!room || !room.id || !room.member) return Promise.resolve(0);
       return request(roomPath(room.id)).then(result => dotReadTime(result, room));
     },
-    speak(text, onPart) {
-      return request('/read-aloud/synthesize?format=opus', {json: {message_parts: [text]}, onPart});
+    speak(text, {onPart, download}) {
+      const json = {message_parts: [text]};
+      return request('/read-aloud/synthesize?format=opus', {json, onPart, download, timeout: 20000});
     },
     transcribe(audio) {
       return request('/transcribe', Object.assign({timeout: UPLOAD_TIMEOUT}, audio)).then(result => {

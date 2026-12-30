@@ -37,10 +37,12 @@ function transport() {
 
   // onStatus can end a request early: null resolves with null, and a string rejects with it.
   function send(url, options) {
-    const {headers = {}, timeout = 8000, timeoutError = OFFLINE, onStatus} = options;
+    const {headers = {}, timeout = 8000, timeoutError = OFFLINE, onStatus, download} = options;
     const {body, contentType} = encode(options);
     return new Promise((resolve, reject) => {
       if (closed) return reject(SETUP);
+      // A reading can be stopped during token renewal, before this request even opens.
+      if (download && download.cancelled) return reject(OFFLINE);
       const xhr = new XMLHttpRequest();
       pending.add(xhr);
       // Some PebbleKit runtimes ignore xhr.timeout.
@@ -52,6 +54,7 @@ function transport() {
       function finish(error, value) {
         clearTimeout(timer);
         if (!pending.delete(xhr)) return;
+        if (download) download.abort = null;
         if (error) reject(error);
         else resolve(value);
       }
@@ -72,10 +75,31 @@ function transport() {
         }
         const error = httpError(xhr.status);
         if (error) return finish(error);
+        if (download) {
+          // PebbleKit can supply a Uint8Array view or an ArrayBuffer.
+          try {
+            const data = xhr.response;
+            if (data && data.byteLength) {
+              const bytes = ArrayBuffer.isView(data)
+                ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+              return finish(null, bytes);
+            }
+          } catch (_) { /* Invalid or unavailable binary response. */ }
+          return finish('Unexpected audio response');
+        }
         try { finish(null, JSON.parse(xhr.responseText)); }
         catch (_) { finish('Unexpected ChatGPT response'); }
       };
-      xhr.send(body);
+      try {
+        if (download) {
+          xhr.responseType = 'arraybuffer';
+          download.abort = () => {
+            finish(OFFLINE);
+            xhr.abort();
+          };
+        }
+        xhr.send(body);
+      } catch (_) { finish(OFFLINE); }
     });
   }
 

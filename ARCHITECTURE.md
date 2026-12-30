@@ -106,6 +106,16 @@ A round screen rests only on stops. Layout decides them all: the pages of each r
 - Keep the AppMessage key order in [package.json](package.json) stable. Match status values in [chat_types.h](src/c/chat_types.h) and message kinds in [phone.c](src/c/phone.c) with [watch/bridge.js](src/pkjs/watch/bridge.js).
 - Keep big values off the stack in anything that draws or measures. An app has 2 KB of stack on Pebble 2 Duo, and the watch's own text drawing takes about 1.2 KB of it. The flags in [wscript](wscript) also help to keep it shallow.
 
+## Read aloud on the phone
+
+[speak.js](src/pkjs/speak.js) picks the audio path by capability. Android provides both `fetch` and `OfflineAudioContext`, so it can play a reply while it downloads. [PebbleKit JS on iPhone](https://developer.repebble.com/guides/communication/using-pebblekit-js/#network-requests) uses a binary XMLHttpRequest. Each request delivers one complete Ogg Opus file. The phone starts playback with the first file and downloads one passage ahead. Each download uses the same authorization and token renewal as other requests and a 20-second timeout. Stopping a reading aborts its request and prevents a delayed token renewal from starting another download for it.
+
+The first passage ends at a sentence or line break after at least 72 characters. Later passages group at least 180 characters to keep the request count down. Dots keeps the remainder together if a split would leave fewer than 80 characters. A reply without a suitable break stays in one request. Only the final packet of the final passage closes the watch speaker.
+
+[ogg.js](src/pkjs/ogg.js) checks one page at a time and joins packets that cross page boundaries. [opus.js](src/pkjs/opus.js) compiles [libopus](tools/opus/README.md) on first use. Each passage starts a fresh WebAssembly instance and packet cursor. The ADPCM encoder, filter, packet index and playback clock span the entire reading. Initial delay and final padding are removed at 16 kHz. The phone keeps the compressed response and decodes into a reusable buffer, so a long reply never needs a full uncompressed copy.
+
+Both paths feed the same 400 Hz high-pass filter, ADPCM encoder and watch queue. Each packet holds up to 3,800 samples (1,900 bytes). The next packet waits for acknowledgement and a 1.5-second pacing threshold. Tests in [iphone-speech.test.js](test/iphone-speech.test.js) run the packaged decoder and both speaker builds against synthetic audio.
+
 ## Testing both sides
 
 [watch.test.js](test/watch.test.js) runs the real code of the watch and the phone together. [pebble.c](test/pebble.c) stands in for PebbleOS, [watch.js](test/watch.js) builds it with src/c for this computer and presses the buttons, and [fixture.js](test/fixture.js) is the phone. Packets and time move only when a test says so, so it can stop with a packet on its way. Memory errors and leaks fail the test. It simulates taps and counts audio bytes. It approximates text sizes and skips the system menus, so check layout and navigation in the emulator. It can't show whether the stack is deep enough. If a test needs a call that does nothing in pebble.c, write it there.

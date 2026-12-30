@@ -8,7 +8,7 @@ const AHEAD_MS = 1500;
 const UNSETTLED = RATE / 10;
 const EXPIRY_MS = 20000;
 
-/** @type {{id: number} | null} */
+/** @type {{id: number, cancelled: boolean, abort: (() => void) | null} | null} */
 let current = null;
 
 function decode(parts, size) {
@@ -48,18 +48,19 @@ function encoder() {
 
 // The watch plays until it hears the last piece, or that the reading has ended early.
 function end(failed) {
-  if (current) watch.endReading(current.id, failed);
+  if (!current) return;
+  const reading = current;
   current = null;
+  reading.cancelled = true;
+  watch.endReading(reading.id, failed);
+  if (reading.abort) reading.abort();
 }
 
 function stop() { end(false); }
 
-// Plays the recording while it is still downloading.
-function start(api, text, id) {
-  stop();
-  if (!text) return;
-  const reading = current = {id};
-  const pack = encoder();
+// Android can start playing before the whole file has arrived. Keep the last
+// 100 ms until the next decode, since Web Audio may change the tail.
+function stream(api, text, reading, fail) {
   const parts = [];
   let size = 0;
   let complete = false;
@@ -69,12 +70,6 @@ function start(api, text, id) {
   let samples = [];
   let whole = false;
   let sent = 0;
-  let index = 0;
-  let playedUntil = Date.now();
-
-  function fail() {
-    if (reading === current) end(true);
-  }
 
   function decodeMore() {
     if (decoding || whole || (size === decodedSize && !complete)) return;
@@ -89,33 +84,101 @@ function start(api, text, id) {
     }).then(() => { decoding = false; });
   }
 
-  // The watch holds about two seconds of sound, so the phone sends it only just ahead of time.
-  function next() {
-    if (reading !== current) return;
-    const ready = samples.length - sent - (whole ? 0 : UNSETTLED);
-    if (ready < 3 * RATE) decodeMore();
-    const early = playedUntil - AHEAD_MS - Date.now();
-    if (early > 0) return setTimeout(next, early);
-    if (!whole && ready < CHUNK_SAMPLES) {
-      return decoding || Date.now() - playedUntil < EXPIRY_MS ? setTimeout(next, 50) : fail();
-    }
-    const chunk = samples.slice(sent, sent + CHUNK_SAMPLES);
-    sent += chunk.length;
-    playedUntil = Math.max(playedUntil, Date.now()) + chunk.length * 1000 / RATE;
-    const last = whole && sent === samples.length;
-    watch.sound(id, pack(chunk), index++, last).then(ok => {
-      if (!ok) fail();
-      else if (!last) next();
-      else if (reading === current) current = null;
-    });
-  }
-
-  api.speak(text, part => {
+  function onPart(part) {
     if (reading !== current) return false;
     parts.push(part);
     size += part.length;
-  }).then(() => { complete = true; }).catch(fail);
-  next();
+  }
+  api.speak(text, {onPart}).then(() => { complete = true; }).catch(fail);
+
+  return function read(playedUntil) {
+    const ready = samples.length - sent - (whole ? 0 : UNSETTLED);
+    if (ready < 3 * RATE) decodeMore();
+    if (!whole && ready < CHUNK_SAMPLES) {
+      if (!decoding && Date.now() - playedUntil >= EXPIRY_MS) fail();
+      return null;
+    }
+    const chunk = samples.slice(sent, sent + CHUNK_SAMPLES);
+    sent += chunk.length;
+    return {samples: chunk, last: whole && sent === samples.length};
+  };
+}
+
+// iPhone exposes only complete HTTP responses. Start with a short passage,
+// then group more sentences per request while the watch plays the previous one.
+function passages(text) {
+  const parts = [];
+  const boundary = /[.!?]["'”’)]*\s+|[。！？][」』”’）]*\s*|\n\s*/g;
+  let start = 0;
+  while (boundary.exec(text)) {
+    const end = boundary.lastIndex;
+    if (text.length - end < 80) break;
+    if (end - start < (parts.length ? 180 : 72)) continue;
+    parts.push(text.slice(start, end));
+    start = end;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function start(api, text, id) {
+  stop();
+  if (!text) return;
+  const reading = current = {id, cancelled: false, abort: null};
+  const pack = encoder();
+  let read;
+  let pending = null;
+  let index = 0;
+  let playedUntil = Date.now();
+
+  function fail() {
+    if (reading === current) end(true);
+  }
+
+  // Both decoders feed the same paced queue. Don't decode the next chunk
+  // until the watch acknowledges this one and has room in its ring buffer.
+  function next() {
+    if (reading !== current) return;
+    const early = playedUntil - AHEAD_MS - Date.now();
+    if (early > 0) return setTimeout(next, early);
+    let chunk;
+    try { chunk = read(playedUntil); }
+    catch (_) { return fail(); }
+    if (!chunk) {
+      if (reading === current) setTimeout(next, 50);
+      return;
+    }
+    const {samples, last} = chunk;
+    playedUntil = Math.max(playedUntil, Date.now()) + samples.length * 1000 / RATE;
+    watch.sound(id, pack(samples), index++, last && !pending).then(ok => {
+      if (reading !== current) return;
+      if (!ok) fail();
+      else if (!last) next();
+      else if (pending) pending.then(play).catch(fail);
+      else current = null;
+    });
+  }
+
+  if (typeof fetch === 'function' && typeof OfflineAudioContext === 'function') {
+    read = stream(api, text, reading, fail);
+    next();
+    return;
+  }
+  if (typeof WebAssembly === 'undefined' || !WebAssembly) return fail();
+  const parts = passages(text);
+  function download() {
+    // A failed prefetch should only end the reading when we reach that passage.
+    return api.speak(parts.shift(), {download: reading}).catch(() => null);
+  }
+
+  function play(bytes) {
+    if (reading !== current) return;
+    if (!bytes) return fail();
+    read = require('./opus')(bytes, CHUNK_SAMPLES);
+    pending = parts.length ? download() : null;
+    next();
+  }
+  download().then(play).catch(fail);
 }
 
 module.exports = {start, stop};

@@ -20,3 +20,8 @@ declare module 'dots-profiling' {
   const enabled: boolean;
   export = enabled;
 }
+
+declare module 'dots-opus' {
+  const base64: string;
+  export = base64;
+}

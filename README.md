@@ -44,6 +44,8 @@ The [privacy policy](PRIVACY.md) explains what Dots stores and sends.
 
 Dots listens as soon as you open it. Press **Select** to send, or **Back** to read the chat instead. Hold **Select** to talk again. Press **Select** on a reply to hear it read aloud. Pebble Round 2 has no speaker, so there **Select** opens a shortened reply in full. Tap a suggested response to send it, or move to it with **Down** and press **Select**. Dots takes its color from your Dot.
 
+On iPhone, Read aloud can start a long reply after the first passage downloads. Dots fetches the next passage while you listen. A slow connection may cause a pause between passages. On Android, playback can begin while the recording downloads.
+
 **Sent** means ChatGPT accepted your message. **Read** appears when your Dot's read receipt covers it. Typing dots can come and go independently. If your Dot responds with a reaction, the emoji appears under your message, like a reply, and the watch buzzes. A text reply can still follow.
 
 For shorter answers, turn on **Watch-friendly answers** in Settings and tap **Teach my Dot** once. You can read and edit the message it sends first. Your questions then end with ⌚, which tells your Dot to answer for a small screen.
@@ -65,6 +67,6 @@ The [architecture guide](ARCHITECTURE.md) explains how the code fits together.
 
 ## License
 
-Dots is released under the [GNU AGPL v3](LICENSE).
+Dots is released under the [GNU AGPL v3](LICENSE). The bundled WebAssembly decoder uses [libopus 1.6.1](resources/opus/LICENSE). [Decoder build instructions](tools/opus/README.md) explain how to reproduce it.
 
 The ChatGPT integration follows the messaging protocol used by [beeper/chatgpt-dots at d8ae68f](https://github.com/beeper/chatgpt-dots/tree/d8ae68f). It uses the same license. Dots is independent of OpenAI and Pebble.
